@@ -94,9 +94,9 @@
    ("M-g i" . consult-imenu)
    ("M-g I" . consult-imenu-multi)
    ;; M-s bindings in `search-map'
-   ("M-s d" . consult-find)                  ;; Alternative: consult-fd
+   ("M-s d" . consult-grep)
    ("M-s c" . consult-locate)
-   ("C-c g" . consult-grep)
+   ("C-c g" . consult-find)
    ("C-c j" . consult-ripgrep)
    ("M-s r" . consult-git-grep)
    ("C-s"   . consult-line)

@@ -86,3 +86,6 @@
 
 (use-package yaml-mode
   :ensure t)
+
+(use-package systemd
+  :ensure t)

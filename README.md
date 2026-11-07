@@ -41,7 +41,26 @@ Override any of them by adding a `setopt` after its `defcustom` block:
 | `my/ligatures`                     | `t`            | Font ligatures (needs a font that has them).   |
 | `my/terminal-mouse`                | `0`            | xterm mouse support in the terminal.           |
 | `my/whitespace-cleanup`            | `t`            | Strip trailing whitespace on save.             |
+| `my/c-profile`                     | `default`      | C/C++ formatting profile (see below).          |
 | `my/custom-modules`                | `""`           | Extra elisp to load (wildcards supported).     |
+
+### C/C++ profiles
+
+`my/c-profile` picks a named bundle of cc-mode style, indent width and
+tabs-vs-spaces from `my/c-profiles` in `lisp/languages.el`:
+
+| Profile   | Style   | Indent | Tabs |
+|-----------|---------|--------|------|
+| `default` | `linux` | 4      | no   |
+| `kernel`  | `linux` | 8      | yes  |
+| `allman`  | `bsd`   | 4      | no   |
+| `gnu`     | `gnu`   | 2      | no   |
+
+Add new profiles to that alist and select one in `config.el`:
+
+```elisp
+(setopt my/c-profile 'allman)
+```
 
 ### Private / machine-local config
 

@@ -31,21 +31,34 @@
                '((python-mode python-ts-mode) . ("pylsp"))))
 
 ;; C packages and configurations
+(defvar my/c-profiles
+  ;; Select one of these in the my/c-profile configuration in config.el.
+  '((default . (:style "linux" :indent 4 :tabs nil))
+    (kernel  . (:style "linux" :indent 8 :tabs t))
+    (allman  . (:style "bsd"   :indent 4 :tabs nil))
+    (gnu     . (:style "gnu"   :indent 2 :tabs nil))))
+
+;; Helper function to make the profiles easily accessable.
+(defun my/c-profile (key)
+  (plist-get (alist-get my/c-profile my/c-profiles
+                        (alist-get 'default my/c-profiles))
+             key))
+
 (use-package cc-mode
   :ensure nil
   :custom
-  (c-basic-offset 4)
-  (c-default-style '((c-mode . "linux") (c++-mode . "linux")))
+  (c-basic-offset (my/c-profile :indent))
+  (c-default-style `((c-mode . ,(my/c-profile :style))
+                     (c++-mode . ,(my/c-profile :style))))
 
   :hook
-  (c-mode . (lambda ()
-              (setq-local tab-width 4)
-              (setq-local indent-tabs-mode nil)))
-
-  :config
-  ;; C function highlighting.
-  (font-lock-add-keywords 'c-mode
-                          '(("\\<\\([a-z0-9A-Z_]*\\)(" 1 font-lock-function-name-face))))
+  ;; Runs for every cc-mode language.
+  (c-mode-common . (lambda ()
+                     (setq-local tab-width (my/c-profile :indent))
+                     (setq-local indent-tabs-mode (my/c-profile :tabs))
+                     ;; Function call/definition highlighting.
+                     (font-lock-add-keywords nil
+                                             '(("\\<\\([a-z0-9A-Z_]*\\)(" 1 font-lock-function-name-face))))))
 
 ;; Rust packages and configurations
 (use-package rust-mode

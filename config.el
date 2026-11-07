@@ -97,6 +97,14 @@
   :type 'boolean
   :group 'my/config)
 
+;; C-Profile:
+;; Named C/C++ style.
+;; Profiles are defined in `my/c-profiles' in lisp/languages.el.
+(defcustom my/c-profile 'default
+  "C/C++ formatting profile, a key of `my/c-profiles'."
+  :type 'symbol
+  :group 'my/config)
+
 ;; Custom Modules
 ;; Directory or file which contains additional elisp configurations.
 ;; Wildcard can be used to load multiple files within a directory.

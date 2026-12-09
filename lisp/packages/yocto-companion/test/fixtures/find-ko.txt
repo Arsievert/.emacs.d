@@ -1,0 +1,5 @@
+/workdir/builds/bitbake-builds/rpi02w/build/tmp/work/raspberrypi0_2w_64-oe-linux/linux-raspberrypi/6.12.85+git/linux-raspberrypi0_2w_64-standard-build/drivers/usb/dwc2/dwc2.ko
+/workdir/builds/bitbake-builds/rpi02w/build/tmp/work/raspberrypi0_2w_64-oe-linux/linux-raspberrypi/6.12.85+git/linux-raspberrypi0_2w_64-standard-build/drivers/net/usb/cdc-ether.ko
+/tmp/yk-test/work/raspberrypi0_2w_64-oe-linux/yk-hello/1.0/sources/yk-hello-1.0/yk_hello.ko
+/workdir/builds/bitbake-builds/rpi02w/build/tmp/work/raspberrypi0_2w_64-oe-linux/linux-raspberrypi/6.12.85+git/packages-split/kernel-dbg/usr/lib/modules/6.12.85-v8/kernel/drivers/usb/dwc2/.debug/dwc2.ko
+/workdir/builds/bitbake-builds/rpi02w/build/tmp/work/raspberrypi0_2w_64-oe-linux/linux-raspberrypi/6.12.85+git/packages-split/kernel-dbg/lib/modules/x/.debug/onlydbg.ko

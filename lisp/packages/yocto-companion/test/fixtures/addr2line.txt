@@ -1,0 +1,2 @@
+yk_hello_init at /usr/src/debug/yk-hello/1.0/yk_hello.c:27
+yk_hello_init at /usr/src/debug/yk-hello/1.0/yk_hello.c:31

@@ -1,0 +1,12 @@
+[   12.345678] Unable to handle kernel NULL pointer dereference at virtual address 0000000000000008
+[   12.345690] Modules linked in: yk_hello(O+) dwc2 cdc_ether usbnet
+[   12.345701] CPU: 0 UID: 0 PID: 211 Comm: insmod Tainted: G           O       6.12.85-v8 #1
+[   12.345712] Hardware name: Raspberry Pi Zero 2 W Rev 1.0 (DT)
+[   12.345723] pc : yk_hello_init+0x40/0x70 [yk_hello]
+[   12.345734] lr : do_one_initcall+0x60/0x1f8
+[   12.345745] Call trace:
+[   12.345756]  yk_hello_init+0x40/0x70 [yk_hello]
+[   12.345767]  do_one_initcall+0x60/0x1f8
+[   12.345778]  do_init_module+0x58/0x1e0
+[   12.345789]  dwc2_hsotg_irq+0x4c/0x6a0 [dwc2 abcdef0123456789]
+[   12.345799]  yk_hello_work.constprop.0.isra.0+0x10/0x38 [yk_hello]

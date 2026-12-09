@@ -1,0 +1,6 @@
+system_state	vmlinux	EXPORT_SYMBOL
+static_key_initialized	vmlinux	EXPORT_SYMBOL_GPL
+reset_devices	vmlinux	EXPORT_SYMBOL
+loops_per_jiffy	vmlinux	EXPORT_SYMBOL
+usb_add_hcd	vmlinux	EXPORT_SYMBOL_GPL
+dwc2_pci_ids	drivers/usb/dwc2/dwc2	EXPORT_SYMBOL_GPL

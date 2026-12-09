@@ -1,0 +1,5 @@
+/workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/recipes-core/busybox/busybox_1.37.0.bb
+/workdir/builds/bitbake-builds/rpi02w/layers/meta-raspberrypi/recipes-kernel/linux/linux-raspberrypi_6.12.bb
+  /workdir/builds/bitbake-builds/rpi02w/layers/meta-raspberrypi/recipes-kernel/linux/linux-raspberrypi_6.6.bb
+  /workdir/builds/bitbake-builds/rpi02w/layers/meta-raspberrypi/recipes-kernel/linux/linux-raspberrypi_6.1.bb
+/workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/recipes-connectivity/openssh/openssh_10.3p1.bb

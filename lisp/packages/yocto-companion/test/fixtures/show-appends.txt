@@ -1,0 +1,16 @@
+=== Appended recipes ===
+linux-raspberrypi_6.12.bb:
+  /workdir/builds/bitbake-builds/rpi02w/layers/meta-rauc-community/meta-rauc-raspberrypi/recipes-kernel/linux/linux-raspberrypi_%.bbappend
+  /workdir/builds/bitbake-builds/rpi02w/layers/meta-usb-gadget-ethernet/recipes-kernel/linux/linux-raspberrypi_%.bbappend
+  /workdir/builds/bitbake-builds/rpi02w/layers/meta-rpi-headless/recipes-kernel/linux/linux-raspberrypi_%.bbappend
+  /workdir/builds/bitbake-builds/rpi02w/layers/meta-rauc-update/recipes-kernel/linux/linux-raspberrypi_%.bbappend
+linux-raspberrypi_6.6.bb:
+  /workdir/builds/bitbake-builds/rpi02w/layers/meta-rauc-community/meta-rauc-raspberrypi/recipes-kernel/linux/linux-raspberrypi_%.bbappend
+  /workdir/builds/bitbake-builds/rpi02w/layers/meta-usb-gadget-ethernet/recipes-kernel/linux/linux-raspberrypi_%.bbappend
+  /workdir/builds/bitbake-builds/rpi02w/layers/meta-rpi-headless/recipes-kernel/linux/linux-raspberrypi_%.bbappend
+  /workdir/builds/bitbake-builds/rpi02w/layers/meta-rauc-update/recipes-kernel/linux/linux-raspberrypi_%.bbappend
+openssh_10.3p1.bb:
+  /workdir/builds/bitbake-builds/rpi02w/layers/meta-ssh-hardening/recipes-connectivity/openssh/openssh_%.bbappend
+packagegroup-base.bb:
+  /workdir/builds/bitbake-builds/rpi02w/layers/meta-rauc/recipes-core/packagegroups/packagegroup-base.bbappend
+packagegroup-core-tools-testapps.bb:

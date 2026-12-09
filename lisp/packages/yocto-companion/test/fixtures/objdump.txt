@@ -1,0 +1,27 @@
+
+0000000000000000 <yk_hello_work.constprop.0.isra.0>:
+yk_hello_work():
+/usr/src/debug/yk-hello/1.0/yk_hello.c:10
+   0:	d503201f 	nop
+   4:	d503201f 	nop
+   8:	d503233f 	paciasp
+   c:	a9bf7bfd 	stp	x29, x30, [sp, #-16]!
+/usr/src/debug/yk-hello/1.0/yk_hello.c:16
+  10:	528010e2 	mov	w2, #0x87                  	// #135
+  14:	90000001 	adrp	x1, 0 <yk_hello_work.constprop.0.isra.0>
+			14: R_AARCH64_ADR_PREL_PG_HI21	.rodata.str1.1
+/usr/src/debug/yk-hello/1.0/yk_hello.c:10
+  18:	910003fd 	mov	x29, sp
+/usr/src/debug/yk-hello/1.0/yk_hello.c:16
+  1c:	91000021 	add	x1, x1, #0x0
+			1c: R_AARCH64_ADD_ABS_LO12_NC	.rodata.str1.1
+  20:	90000000 	adrp	x0, 0 <yk_hello_work.constprop.0.isra.0>
+			20: R_AARCH64_ADR_PREL_PG_HI21	.rodata.str1.1+0x6
+  24:	91000000 	add	x0, x0, #0x0
+			24: R_AARCH64_ADD_ABS_LO12_NC	.rodata.str1.1+0x6
+  28:	94000000 	bl	0 <_printk>
+			28: R_AARCH64_CALL26	_printk
+/usr/src/debug/yk-hello/1.0/yk_hello.c:18
+  2c:	a8c17bfd 	ldp	x29, x30, [sp], #16
+  30:	d50323bf 	autiasp
+  34:	d65f03c0 	ret

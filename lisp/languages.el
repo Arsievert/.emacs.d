@@ -97,6 +97,27 @@
   :load-path "lisp/packages/"
   :mode ("\\.bb\\'" "\\.bbappend\\'" "\\.bbclass\\'" "\\.inc\\'"))
 
+;; Yocto build trees over TRAMP: recipes, kernel config, device tree,
+;; disassembly and oops decoding (local package: lisp/packages/yocto-companion/).
+;; Everything lives under the C-c K prefix; C-c K K is a menu of it all.
+(use-package yocto-companion
+  :ensure nil
+  :load-path "lisp/packages/yocto-companion/"
+  :commands (yc-menu yc-guide
+             yc-project-add yc-project-switch yc-project-info yc-refresh
+             yc-oops-mode yc-oops-decode-region yc-disassemble
+             yc-config-show yc-recipe-visit yc-dtb-decompile yc-clangd-setup)
+  :bind-keymap ("C-c K" . yc-command-map)
+  ;; Projects can be declared here, or added per machine with
+  ;; M-x yc-project-add (kept out of git).  See `yc-projects' for the keys.
+  ;; :custom
+  ;; (yc-projects
+  ;;  '(("rpi" :root "/podman:my-builder:/workdir/build/")
+  ;;    ("imx" :root "/ssh:buildhost|podman:yocto:/work/build/"
+  ;;           :init ". ../poky/oe-init-build-env ."
+  ;;           :kernel-recipe "linux-imx")))
+  )
+
 (use-package yaml-mode
   :ensure t)
 

@@ -18,7 +18,7 @@ and a single file of knobs for the things that are commonly changed.
 | `lisp/ui.el`         | Theme, fonts, modeline, icons.                     |
 | `lisp/behavior.el`   | Editing behavior and defaults.                     |
 | `lisp/qol.el`        | Quality-of-life helper functions.                  |
-| `lisp/packages/`     | Local packages (e.g. `bb-mode`).                   |
+| `lisp/packages/`     | Local packages (`bb-mode`, [`yocto-companion`](lisp/packages/yocto-companion/README.md)). |
 | `snippets/`          | Yasnippet snippets by major mode.                  |
 | `sh/build-emacs`     | Script to build Emacs itself from source.          |
 

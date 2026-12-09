@@ -1,0 +1,8 @@
+dwc2 pci:v000016C3d0000ABC0sv*sd*bc*sc*i*
+dwc2 of:N*T*Cbrcm,bcm2835-usb
+dwc2 of:N*T*Cbrcm,bcm2835-usbC*
+pinctrl-mcp23s08_i2c of:N*T*Cmicrochip,mcp23008
+pinctrl-mcp23s08_i2c of:N*T*Cmicrochip,mcp23008C*
+pinctrl-mcp23s08_i2c of:N*T*Cmcp,mcp23008
+pinctrl-mcp23s08_i2c of:N*T*Cmcp,mcp23008C*
+pinctrl-mcp23s08_i2c i2c:mcp23008

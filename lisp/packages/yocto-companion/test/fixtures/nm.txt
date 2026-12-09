@@ -1,0 +1,11 @@
+0000000000000000 T cleanup_module
+0000000000000000 r __crc_dwc2_pci_ids
+00000000000020e8 r dr_mode_fops
+000000000000a33c t dr_mode_open
+000000000000a4c4 t dr_mode_show
+00000000000006b8 T dwc2_force_dr_mode
+0000000000009b7c t dwc2_hsotg_irq
+0000000000005c24 t dwc2_hsotg_irq_fifoempty
+0000000000000000 T init_module
+0000000000000000 d __UNIQUE_ID___addressable_cleanup_module788
+0000000000000000 d __UNIQUE_ID___addressable_init_module787

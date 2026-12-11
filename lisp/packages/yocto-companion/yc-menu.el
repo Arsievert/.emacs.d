@@ -88,7 +88,8 @@
   "Header of `yc-menu': the project and the thing at point."
   (let* ((project yc-menu--project)
          (data (yc-menu--vars project))
-         (modules (and project (yc--cache-get project 'modules)))
+         (indexed (and project (yc--cache-p project 'modules)))
+         (modules (and indexed (yc--cache-get project 'modules)))
          (at-point yc-menu--at-point)
          (dim (lambda (s) (propertize s 'face 'transient-inactive-value)))
          (heading (lambda (s) (propertize s 'face 'transient-heading))))
@@ -114,7 +115,7 @@
                      (format "%s %s"
                              (or (yc-menu--var project "PN") "kernel")
                              (or (yc-menu--var project "KERNEL_VERSION") "?"))
-                     (and modules (format "%d modules" (length modules)))
+                     (and indexed (format "%d modules" (length modules)))
                      (pcase (yc-menu--debug-info project)
                        ('yes "debug info")
                        ('no (propertize "no debug info" 'face 'warning)))
@@ -205,12 +206,34 @@
 
 (defun yc-menu--prefix-key ()
   "Key `yc-command-map' is bound to, as a string, or nil."
-  (let ((key (where-is-internal 'yc-command-map nil t)))
-    (and key (key-description key))))
+  (let ((key (or (where-is-internal 'yc-command-map nil t)
+                 ;; use-package's :bind-keymap binds the keymap itself.
+                 (where-is-internal yc-command-map nil t))))
+    (if key
+        (key-description key)
+      ;; Until its first use, a :bind-keymap key runs a stub that loads
+      ;; the package; bind-key's record of it is the only trace.
+      (let ((entry (cl-find-if
+                    (lambda (b)
+                      (let ((def (car-safe (cdr-safe b))))
+                        (and (functionp def) (not (symbolp def))
+                             ;; Other people's lambdas: one that cannot
+                             ;; be printed is simply not ours.
+                             (ignore-errors
+                               (string-search "yc-command-map"
+                                              (prin1-to-string def))))))
+                    (bound-and-true-p personal-keybindings))))
+        (and (stringp (car-safe (car-safe entry))) (caar entry))))))
+
+(defvar yc-menu--prefix 'unknown
+  "The prefix key while a guide is drawn, or `unknown' to look it up.
+Finding it scans every keymap, too slow to do for each key shown.")
 
 (defun yc-menu--key (key)
   "Describe how to reach KEY of the command map."
-  (let ((prefix (yc-menu--prefix-key)))
+  (let ((prefix (if (eq yc-menu--prefix 'unknown)
+                    (yc-menu--prefix-key)
+                  yc-menu--prefix)))
     (propertize (if prefix (concat prefix " " key) (concat "menu " key))
                 'face 'help-key-binding)))
 
@@ -244,7 +267,8 @@
 (defun yc-menu--insert-checklist (project)
   (let* ((data (yc-menu--vars project))
          (container (and project (ignore-errors (yc--container project))))
-         (modules (and project (yc--cache-get project 'modules)))
+         (indexed (and project (yc--cache-p project 'modules)))
+         (modules (and indexed (yc--cache-get project 'modules)))
          (debug (yc-menu--debug-info project))
          (warning (and project (ignore-errors (yc--ssh-sharing-warning project)))))
     (insert (propertize "Setup\n" 'face 'bold))
@@ -273,8 +297,8 @@ conf/local.conf) with %s." (yc-menu--key "P")))
                         "Build not discovered yet")
                       (format "%s runs bitbake -e once and caches the result."
                               (yc-menu--key "i")))
-      (yc-menu--check (cond (modules 'ok) (data 'no) (t 'unknown))
-                      (if modules
+      (yc-menu--check (cond (indexed 'ok) (data 'no) (t 'unknown))
+                      (if indexed
                           (format "%d kernel modules indexed" (length modules))
                         "Modules, config and symbols not indexed yet")
                       "Happens by itself the first time a command needs it.")
@@ -373,8 +397,9 @@ above is answered\n        from that cache, so a stale one gives stale answers."
 (defun yc-guide ()
   "Show a setup checklist and walkthroughs for yocto-companion."
   (interactive)
-  (let ((project (yc-current-project t))
-        (prefix (yc-menu--prefix-key)))
+  (let* ((project (yc-current-project t))
+         (prefix (yc-menu--prefix-key))
+         (yc-menu--prefix prefix))
     (with-current-buffer (get-buffer-create "*yc-guide*")
       (let ((inhibit-read-only t))
         (erase-buffer)
@@ -397,7 +422,7 @@ keys shown in it, or\nbind `yc-command-map' to a key.\n\n"))
 compatible string or a module\n    name offers the matching actions; \
 embark-dwim does the obvious one.\n")
         (goto-char (point-min)))
-      (pop-to-buffer (current-buffer)))))
+      (pop-to-buffer-same-window (current-buffer)))))
 
 (provide 'yc-menu)
 ;;; yc-menu.el ends here

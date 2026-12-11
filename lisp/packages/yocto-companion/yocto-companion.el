@@ -129,21 +129,33 @@ found next to a layer listed in conf/bblayers.conf."
 (defun yc--registry-file ()
   (expand-file-name "projects.eld" yc-cache-directory))
 
-(defun yc--read-file (file)
-  "Return the Lisp object stored in FILE, or nil."
-  (when (file-readable-p file)
+(defun yc--read-file (file &optional default)
+  "Return the Lisp object stored in FILE.
+Return DEFAULT if FILE is missing or does not hold a whole object, as
+after a write that was cut short."
+  (if (not (file-readable-p file))
+      default
     (with-temp-buffer
       (insert-file-contents file)
-      (ignore-errors (read (current-buffer))))))
+      (condition-case nil
+          (read (current-buffer))
+        (error default)))))
 
 (defun yc--write-file (file object)
-  "Write OBJECT readably to FILE."
+  "Write OBJECT readably to FILE.
+The file is replaced in one step, so a crash cannot leave half of it."
   (make-directory (file-name-directory file) t)
   (let ((coding-system-for-write 'utf-8)
         (print-length nil)
-        (print-level nil))
-    (with-temp-file file
-      (prin1 object (current-buffer)))))
+        (print-level nil)
+        (temp (make-temp-file (concat file ".tmp"))))
+    (condition-case err
+        (progn
+          (with-temp-file temp
+            (prin1 object (current-buffer)))
+          (rename-file temp file t))
+      (error (ignore-errors (delete-file temp))
+             (signal (car err) (cdr err))))))
 
 (defun yc--registry ()
   (when (eq yc--registry 'unread)
@@ -402,16 +414,33 @@ CALLBACK is called with the exit code and the output."
 (defun yc--cache-file (project kind)
   (expand-file-name (format "%s.eld" kind) (yc--cache-dir project)))
 
-(defun yc--cache-get (project kind)
-  "Return index KIND for PROJECT from memory or disk, or nil."
-  (let ((key (cons (yc-project-root project) kind)))
-    (or (gethash key yc--memory)
-        (let ((data (yc--read-file (yc--cache-file project kind))))
-          (when data (puthash key data yc--memory))))))
+(defun yc--cache-get (project kind &optional default)
+  "Return index KIND for PROJECT from memory or disk.
+Return DEFAULT if it was never stored, or its file is damaged.  An index
+can legitimately be empty (a kernel without modules), so callers that
+build a missing index pass a DEFAULT they can tell apart from nil."
+  (let* ((key (cons (yc-project-root project) kind))
+         (hit (gethash key yc--memory 'yc--none)))
+    (if (not (eq hit 'yc--none))
+        hit
+      (let ((data (yc--read-file (yc--cache-file project kind) 'yc--none)))
+        (if (eq data 'yc--none)
+            default
+          (puthash key data yc--memory))))))
 
-(defun yc--cache-put (project kind data)
+(defun yc--cache-p (project kind)
+  "Non-nil if index KIND for PROJECT has been stored, even if empty."
+  (not (eq (yc--cache-get project kind 'yc--none) 'yc--none)))
+
+(defun yc--cache-put (project kind data &optional transient)
+  "Store DATA as index KIND for PROJECT and return it.
+With TRANSIENT, keep it for this session only and drop any saved copy,
+so that the next session builds it again."
   (puthash (cons (yc-project-root project) kind) data yc--memory)
-  (yc--write-file (yc--cache-file project kind) data)
+  (let ((file (yc--cache-file project kind)))
+    (if (not transient)
+        (yc--write-file file data)
+      (when (file-exists-p file) (delete-file file))))
   data)
 
 (defun yc--forget (project)
@@ -747,33 +776,44 @@ Options that are explicitly \"is not set\" get the value \"n\"."
     (nreverse result)))
 
 (defun yc--index-ingest (project output)
-  (let ((sections (yc--sections output)))
+  (let* ((sections (yc--sections output))
+         (config (yc--parse-config (cdr (assoc "config" sections))))
+         ;; No .config means the kernel is not built (yet), so empty
+         ;; indexes prove nothing.  Do not save them: an index on disk
+         ;; is trusted, empty or not.
+         (unbuilt (null config)))
     (unless (assoc "end" sections)
       (error "yocto-companion: indexing %s failed: %s" project
              (substring output 0 (min 300 (length output)))))
+    (when unbuilt
+      (message "yocto-companion: no kernel .config in %s; index of %s kept \
+for this session only" (yc-kernel-build project) project))
     (yc--cache-put project 'modules
                    (yc--parse-modules (cdr (assoc "modules" sections))
-                                      (yc-kernel-build project)))
-    (yc--cache-put project 'config
-                   (yc--parse-config (cdr (assoc "config" sections))))
+                                      (yc-kernel-build project))
+                   unbuilt)
+    (yc--cache-put project 'config config unbuilt)
     (yc--cache-put project 'symvers
-                   (yc--parse-symvers (cdr (assoc "symvers" sections))))
+                   (yc--parse-symvers (cdr (assoc "symvers" sections)))
+                   unbuilt)
     (yc--cache-put project 'aliases
-                   (yc--parse-aliases (cdr (assoc "aliases" sections))))
+                   (yc--parse-aliases (cdr (assoc "aliases" sections)))
+                   unbuilt)
     ;; Hash tables derived from the lists above are rebuilt on demand.
     (dolist (kind '(config-table symvers-table))
       (remhash (cons (yc-project-root project) kind) yc--memory))))
 
 (defun yc--index (project kind)
   "Return index KIND for PROJECT, building all indexes if it is missing."
-  (or (yc--cache-get project kind)
-      (progn
-        (yc--discovery project)
-        (message "yocto-companion: indexing %s..." project)
-        (yc--index-ingest project
-                          (cdr (yc--call project (yc--index-script project))))
-        (message "yocto-companion: indexing %s...done" project)
-        (yc--cache-get project kind))))
+  (let ((data (yc--cache-get project kind 'yc--none)))
+    (if (not (eq data 'yc--none))
+        data
+      (yc--discovery project)
+      (message "yocto-companion: indexing %s..." project)
+      (yc--index-ingest project
+                        (cdr (yc--call project (yc--index-script project))))
+      (message "yocto-companion: indexing %s...done" project)
+      (yc--cache-get project kind))))
 
 (defun yc-modules (project) (yc--index project 'modules))
 
@@ -988,7 +1028,9 @@ Run this after a rebuild."
    "yc_env >/dev/null 2>&1 || { echo '@@yc-error no bitbake environment'; exit 0; }
 cd \"$YC_ROOT\"
 echo '@@yc-section recipes'
-bitbake-layers show-recipes -f 2>/dev/null | grep '\\.bb'
+out=$(bitbake-layers show-recipes -f 2>/dev/null) \\
+  || { echo '@@yc-error bitbake-layers failed'; exit 0; }
+printf '%s\\n' \"$out\" | grep '\\.bb'
 echo '@@yc-section appends'
 bitbake-layers show-appends 2>/dev/null
 echo '@@yc-section end'
@@ -1019,29 +1061,35 @@ version of each recipe first."
     (nreverse result)))
 
 (defun yc--recipes-ingest (project output)
-  (let ((sections (yc--sections output)))
-    (if (not (assoc "end" sections))
-        (message "yocto-companion: could not run bitbake-layers for %s" project)
-      (yc--cache-put project 'recipes
-                     (yc--parse-recipes (cdr (assoc "recipes" sections))
-                                        (cdr (assoc "appends" sections)))))))
+  (let* ((sections (yc--sections output))
+         (recipes (and (assoc "end" sections)
+                       (yc--parse-recipes (cdr (assoc "recipes" sections))
+                                          (cdr (assoc "appends" sections))))))
+    ;; No build has zero recipes: an empty list means bitbake-layers
+    ;; failed, and saving it would hide every recipe until a refresh.
+    (if recipes
+        (yc--cache-put project 'recipes recipes)
+      (message "yocto-companion: could not run bitbake-layers for %s" project)
+      nil)))
 
 (defun yc-recipes (project)
   "Return the recipe index for PROJECT, running bitbake-layers if needed."
-  (or (yc--cache-get project 'recipes)
-      (progn
-        (message "yocto-companion: listing recipes (bitbake-layers, cached \
+  (let ((data (yc--cache-get project 'recipes 'yc--none)))
+    (if (not (eq data 'yc--none))
+        data
+      (message "yocto-companion: listing recipes (bitbake-layers, cached \
 afterwards)...")
-        (yc--recipes-ingest project
-                            (cdr (yc--call project (yc--recipes-script project))))
-        (message nil)
-        (yc--cache-get project 'recipes))))
+      (when (yc--recipes-ingest
+             project (cdr (yc--call project (yc--recipes-script project))))
+        (message nil))
+      (yc--cache-get project 'recipes))))
 
 ;;;###autoload
 (defun yc-project-info (project)
   "Show what was resolved for PROJECT."
   (interactive (list (yc-current-project)))
   (let* ((data (yc--discovery project))
+         (indexed (yc--cache-p project 'modules))
          (modules (yc--cache-get project 'modules))
          (config (yc--cache-get project 'config))
          (warning (yc--ssh-sharing-warning project)))
@@ -1067,7 +1115,7 @@ afterwards)...")
           (insert (format "%-14s %s\n" tool
                           (or (yc-tool project tool t) "(not found)"))))
         (insert "\n"
-                (if modules
+                (if indexed
                     (format "Modules        %d indexed (%d out-of-tree)\n"
                             (length modules)
                             (cl-count 'out-of-tree modules
@@ -1082,7 +1130,7 @@ lines, only symbols and disassembly"))))
         (when warning (insert "\nWarning: " warning "\n"))
         (goto-char (point-min))
         (special-mode))
-      (display-buffer (current-buffer)))))
+      (pop-to-buffer-same-window (current-buffer)))))
 
 (defun yc--debug-info-configured-p (project)
   "Non-nil unless the indexed kernel .config has debug info turned off."

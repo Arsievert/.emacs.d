@@ -71,9 +71,20 @@
   (when-let* ((bounds (bounds-of-thing-at-point 'symbol))
               (name (buffer-substring-no-properties (car bounds) (cdr bounds))))
     (when (or (derived-mode-p 'yc-module-list-mode)
-              ;; "[dwc2]" in a trace, or a name on a "Modules linked in:" line.
+              ;; "[dwc2]" in a trace.  Brackets alone are not enough: that
+              ;; would claim the index of every arr[idx] in a C buffer and
+              ;; the "[T123]" caller id dmesg prints.  It has to be the
+              ;; module of a frame.
               (and (eq (char-before (car bounds)) ?\[)
-                   (eq (char-after (cdr bounds)) ?\]))
+                   (save-excursion
+                     (let ((eol (line-end-position)) found)
+                       (beginning-of-line)
+                       (while (and (not found)
+                                   (re-search-forward yc-oops-frame-regexp
+                                                      eol t))
+                         (setq found (eql (match-beginning 4) (car bounds))))
+                       found)))
+              ;; A name on a "Modules linked in:" line.
               (save-excursion
                 (beginning-of-line)
                 (looking-at-p ".*Modules linked in:")))
@@ -166,7 +177,7 @@
                                (plist-get e :path)))))
              modules))
       (tabulated-list-print))
-    (pop-to-buffer buffer)))
+    (pop-to-buffer-same-window buffer)))
 
 ;;;; Registration
 

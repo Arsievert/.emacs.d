@@ -389,7 +389,7 @@ TARGET is the output of `cat /sys/module/MODULE/srcversion' or of
            (special-mode)
            (yc-oops-mode 1))
          (message nil)
-         (pop-to-buffer buffer))))))
+         (pop-to-buffer-same-window buffer))))))
 
 ;;;; Minor mode
 

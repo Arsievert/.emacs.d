@@ -21,8 +21,10 @@
 ;;; Commentary:
 
 ;; `objdump -dSlr' on one function of a module, an object file or
-;; vmlinux, shown in an `asm-mode' buffer whose file:line annotations
-;; lead back to the source.  `yc-disassemble-at-point' goes the other
+;; vmlinux, shown in an `asm-mode' buffer reduced to the instructions
+;; and the source lines they come from.  The file:line annotations are
+;; taken out of the text and remembered, so that every line leads back
+;; to the source.  `yc-disassemble-at-point' goes the other
 ;; way, from a C line to its instructions.
 ;;
 ;; Functions are selected by address range rather than
@@ -46,18 +48,40 @@
   "o"   #'yc-disasm-goto-source-other-window
   "g"   #'yc-disasm-refresh
   "n"   #'yc-disasm-next-highlight
+  "p"   #'yc-disasm-toggle-source
   "q"   #'quit-window)
 
 (define-derived-mode yc-disasm-mode asm-mode "yc-Disasm"
   "Major mode for disassembly produced by yocto-companion.
 \\{yc-disasm-mode-map}"
+  ;; Since Emacs 31 `asm-mode' ends by installing a keymap of its own for
+  ;; the comment character, which loses this mode's keys.  Put them back.
+  ;; Evil has worked out its keymaps by then, from the map that is now
+  ;; gone; have it look again or the keys below are not there.
+  :after-hook (progn
+                (use-local-map yc-disasm-mode-map)
+                (when (and (bound-and-true-p evil-local-mode)
+                           (fboundp 'evil-normalize-keymaps))
+                  (evil-normalize-keymaps)))
   (setq buffer-read-only t
         truncate-lines t)
   (setq-local tab-width 8))
 
 (with-eval-after-load 'evil
   (when (fboundp 'evil-set-initial-state)
-    (evil-set-initial-state 'yc-disasm-mode 'motion)))
+    (evil-set-initial-state 'yc-disasm-mode 'motion))
+  ;; Evil's own keys come before the mode's, so say which ones the mode
+  ;; gets, whatever state the buffer ends up in.  g and n keep their evil
+  ;; meaning (gg, search again): refresh is gr and the next highlight ]].
+  (when (fboundp 'evil-define-key*)
+    (evil-define-key* '(motion normal) yc-disasm-mode-map
+      (kbd "RET") #'yc-disasm-goto-source
+      "s" #'yc-disasm-goto-source
+      "o" #'yc-disasm-goto-source-other-window
+      "p" #'yc-disasm-toggle-source
+      "gr" #'yc-disasm-refresh
+      "]]" #'yc-disasm-next-highlight
+      "q" #'quit-window)))
 
 (defconst yc-disasm--line-regexp
   "^\\(/?[^ \t\n:;<]+\\.[A-Za-z]+\\):\\([0-9]+\\)\\(?: (discriminator [0-9]+)\\)?$"
@@ -108,15 +132,96 @@ printf '%s\\n' \"$syms\" | while read -r a sec sz name; do
 done
 "))
 
-(defun yc-disasm--buttonize ()
-  "Make the file:line annotations in the current buffer clickable."
+(defcustom yc-disasm-show-source nil
+  "Non-nil means a disassembly shows source lines between instructions.
+Either way every instruction leads back to its source line.
+\\<yc-disasm-mode-map>\\[yc-disasm-toggle-source] in a disassembly buffer \
+switches it."
+  :type 'boolean
+  :group 'yocto-companion)
+
+(defface yc-disasm-source '((t :inherit font-lock-doc-face))
+  "Face for the source lines shown between instructions."
+  :group 'yocto-companion)
+
+(defconst yc-disasm--not-source-regexp
+  (concat yc-disasm--insn-regexp
+          "\\|^[0-9a-f]+ <.*>:$\\|^@@\\|^[^ \t\n]+():$\\|^[ \t]*\\.\\.\\.$\\|"
+          yc-disasm--line-regexp)
+  "A line that ends the source text objdump prints under an annotation.")
+
+(defconst yc-disasm--comment-regexp "^[ \t]*\\(?:/\\*\\|\\*/\\|\\*[ \t]\\|\\*$\\|//\\)"
+  "A source line that is (part of) a comment and nothing else.")
+
+(defun yc-disasm--source-line (text where)
+  "Insert source line TEXT, which belongs to WHERE, a cons (PATH . LINE)."
+  (when yc-disasm-show-source
+    (let ((beg (point)))
+      (insert text "\n")
+      (put-text-property beg (point) 'yc-disasm-where where)
+      (overlay-put (make-overlay beg (1- (point))) 'face 'yc-disasm-source))))
+
+(defun yc-disasm--clean ()
+  "Reduce the objdump -dSlr output in the buffer to code and its source.
+The file:line and FUNCTION(): lines go; what they say is kept on the
+lines they govern, as the text property `yc-disasm-where', a cons
+\(PATH . LINE), so that every line still leads back to its source.
+
+Of the source text objdump prints under a file:line, the last line is
+the one the instructions come from and the lines above it are context.
+The context loses what does not help reading the code: blank lines,
+comments, and the end of the previous function, which objdump shows
+above a function's first line.  objdump prints a source line only the
+first time it comes up; here it is shown again whenever the instructions
+return to it, so that code is never under a line it is not from."
   (goto-char (point-min))
-  (while (re-search-forward yc-disasm--line-regexp nil t)
-    (make-text-button (match-beginning 1) (match-end 2)
-                      'face 'yc-source-link
-                      'follow-link t
-                      'help-echo "RET: visit this source line"
-                      'action (lambda (_) (yc-disasm-goto-source)))))
+  (skip-chars-forward "\n")
+  (delete-region (point-min) (point))
+  (let ((known (make-hash-table :test #'equal))
+        where)
+    (while (not (eobp))
+      (cond
+       ((looking-at-p "^[^ \t\n]+():$")
+        (delete-region (point) (line-beginning-position 2)))
+       ((looking-at yc-disasm--line-regexp)
+        (let ((new (cons (match-string-no-properties 1)
+                         (string-to-number (match-string 2))))
+              lines)
+          (delete-region (point) (line-beginning-position 2))
+          (let ((beg (point)))
+            (while (and (not (eobp))
+                        (not (looking-at-p yc-disasm--not-source-regexp)))
+              (unless (looking-at-p "[ \t]*$")
+                (push (buffer-substring-no-properties
+                       (point) (line-end-position))
+                      lines))
+              (forward-line 1))
+            (delete-region beg (point)))
+          ;; LINES is in reverse: its head is the line itself.
+          (cond
+           (lines
+            (puthash new (car lines) known)
+            (let ((context (cdr lines)) keep)
+              ;; A brace in the first column ends the function before.
+              (while (and context (not (string-prefix-p "}" (car context))))
+                (unless (string-match-p yc-disasm--comment-regexp
+                                        (car context))
+                  (push (car context) keep))
+                (setq context (cdr context)))
+              (dolist (text keep)
+                (yc-disasm--source-line text new)))
+            (yc-disasm--source-line (car lines) new))
+           ((and (not (equal new where)) (gethash new known))
+            (yc-disasm--source-line (gethash new known) new)))
+          (setq where new)))
+       (t
+        ;; A function label starts afresh.
+        (when (looking-at-p "^[0-9a-f]+ <.*>:$")
+          (setq where nil))
+        (when where
+          (put-text-property (point) (line-beginning-position 2)
+                             'yc-disasm-where where))
+        (forward-line 1))))))
 
 (defun yc-disasm--highlight-lines (beg end)
   (let ((ov (make-overlay beg end)))
@@ -130,27 +235,29 @@ done
     (while (and (not found) (re-search-forward yc-disasm--insn-regexp nil t))
       (when (= (string-to-number (match-string 1) 16) address)
         (setq found (line-beginning-position))
-        (yc-disasm--highlight-lines found (1+ (line-end-position)))))
+        (yc-disasm--highlight-lines found (min (1+ (line-end-position))
+                                               (point-max)))))
     found))
 
 (defun yc-disasm--highlight-source (suffix line)
-  "Highlight instructions annotated as SUFFIX:LINE.  Return first position.
-SUFFIX is matched against the end of the annotated path."
+  "Highlight the lines that come from SUFFIX:LINE.  Return first position.
+SUFFIX is matched against the end of the source path."
   (goto-char (point-min))
-  (let (first)
-    (while (re-search-forward yc-disasm--line-regexp nil t)
-      (when (and (= (string-to-number (match-string 2)) line)
-                 (string-suffix-p suffix (match-string 1)))
-        (forward-line 1)
-        (let ((beg (point)))
-          ;; The block runs until the next annotation or function label.
-          (while (and (not (eobp))
-                      (not (looking-at yc-disasm--line-regexp))
-                      (not (looking-at "^[0-9a-f]+ <.*>:$\\|^@@\\|^$")))
-            (forward-line 1))
-          (when (> (point) beg)
-            (unless first (setq first beg))
-            (yc-disasm--highlight-lines beg (point))))))
+  (let (first beg)
+    (cl-flet ((close ()
+                (when beg
+                  (unless first (setq first beg))
+                  (yc-disasm--highlight-lines beg (point))
+                  (setq beg nil))))
+      (while (not (eobp))
+        (let ((where (get-text-property (point) 'yc-disasm-where)))
+          (if (and where
+                   (= (cdr where) line)
+                   (string-suffix-p suffix (car where)))
+              (unless beg (setq beg (point)))
+            (close)))
+        (forward-line 1))
+      (close))
     first))
 
 (defun yc-disasm--render (project module symbol output context)
@@ -170,36 +277,29 @@ SUFFIX is matched against the end of the annotated path."
         (remove-overlays)
         (erase-buffer)
         (insert output)
-        ;; Turn the script's markers into asm comments.
+        ;; The script's markers are not part of the listing.
         (goto-char (point-min))
         (while (re-search-forward "^@@yc-\\([a-z]+\\)\\(?: \\(.*\\)\\)?\n" nil t)
           (let ((tag (match-string 1)) (rest (match-string 2)))
-            (replace-match
-             (save-match-data
-               (pcase tag
-                 ("sym"
-                  (let ((f (split-string rest " ")))
-                    (push (cons (nth 0 f) (string-to-number (nth 1 f) 16))
-                          symbols)
-                    (format "\n; %s  [%s, 0x%x bytes]\n" (nth 0 f) (nth 2 f)
-                            (string-to-number (nth 3 f) 16))))
-                 (_ "")))
-             t t)))
-        (goto-char (point-min))
-        (insert (format "; %s  %s  (%s)\n; %s\n"
-                        name symbol project (plist-get module :path))
-                (if nodebug
-                    (concat "; " (yc--no-debug-info-message project name) "\n")
-                  "")
-                (if whole
-                    (format "; no symbol for %s (inlined?): whole object shown\n"
-                            symbol)
-                  ""))
+            (when (equal tag "sym")
+              (let ((f (split-string rest " ")))
+                (push (cons (nth 0 f) (string-to-number (nth 1 f) 16))
+                      symbols)))
+            (replace-match "" t t)))
         (yc-disasm-mode)
         (setq yc-disasm--context
               (append (list :project project :module module :symbol symbol)
                       context))
-        (yc-disasm--buttonize)
+        ;; What this is goes above the listing, not into it.
+        (setq header-line-format
+              (concat " " name "  " symbol "  (" project ")"
+                      (cond (nodebug
+                             (propertize "  no debug info" 'face 'warning))
+                            (whole
+                             (propertize "  no such symbol: whole object"
+                                         'face 'warning))
+                            (t ""))))
+        (yc-disasm--clean)
         (let ((offset (plist-get context :offset))
               (src (plist-get context :source)))
           (cond (offset
@@ -214,7 +314,7 @@ SUFFIX is matched against the end of the annotated path."
                        (yc-disasm--highlight-source (car src) (cdr src))))))
         (goto-char (or position (point-min)))
         (set-buffer-modified-p nil)))
-    (pop-to-buffer buffer)
+    (pop-to-buffer-same-window buffer)
     (when position
       (goto-char position)
       (recenter))
@@ -384,12 +484,8 @@ cc-mode's own guess trips over macros such as noinline and __init."
     (yc-disassemble module symbol project)))
 
 (defun yc-disasm--annotation-before-point ()
-  "Return (PATH . LINE) of the annotation governing point."
-  (save-excursion
-    (end-of-line)
-    (when (re-search-backward yc-disasm--line-regexp nil t)
-      (cons (match-string-no-properties 1)
-            (string-to-number (match-string 2))))))
+  "Return (PATH . LINE) of the source the line at point comes from."
+  (get-text-property (line-beginning-position) 'yc-disasm-where))
 
 (defun yc-disasm-goto-source (&optional other-window)
   "Visit the source line for the instruction at point.
@@ -407,6 +503,12 @@ With OTHER-WINDOW, use another window."
   "Visit the source line for the instruction at point in another window."
   (interactive)
   (yc-disasm-goto-source t))
+
+(defun yc-disasm-toggle-source ()
+  "Show or hide the source lines between instructions, here and from now on."
+  (interactive)
+  (setq yc-disasm-show-source (not yc-disasm-show-source))
+  (yc-disasm-refresh))
 
 (defun yc-disasm-refresh ()
   "Disassemble again, for example after a rebuild."

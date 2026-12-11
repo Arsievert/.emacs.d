@@ -29,9 +29,6 @@ or a stack trace back to source.
   :bind-keymap ("C-c K" . yc-command-map))
 ```
 
-Nothing is bound globally by the package itself; `yc-command-map` is the one
-prefix map, and the key it goes on is yours to choose.
-
 ## Projects
 
 A project is a Yocto build directory (the one with `conf/local.conf`), given as

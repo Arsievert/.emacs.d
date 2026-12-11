@@ -255,7 +255,7 @@ definition above it."
           (insert (format "  %-40s %s\n" (nth 0 e) (nth 2 e))))
         (goto-char (point-min))
         (special-mode))
-      (display-buffer (current-buffer)))))
+      (pop-to-buffer-same-window (current-buffer)))))
 
 ;;;; Device tree
 
@@ -337,7 +337,7 @@ RET on a compatible string visits the driver that binds to it."
 With a prefix argument, always ask which one."
   (interactive (list (yc-nav--read-dtb (yc-current-project))))
   (yc-nav--decompile (yc-current-project) dtb
-                     (lambda () (pop-to-buffer (current-buffer)))))
+                     (lambda () (pop-to-buffer-same-window (current-buffer)))))
 
 (defconst yc-compatible-regexp
   "\\`[A-Za-z0-9][A-Za-z0-9_.+-]*,[A-Za-z0-9_.+,-]+\\'"
@@ -464,7 +464,9 @@ current C buffer, or else from a module you pick."
                            (regexp-opt compatibles t) "\"")))
        (if (save-excursion (goto-char (point-min))
                            (re-search-forward regexp nil t))
-           (occur regexp 1)
+           (let ((display-buffer-overriding-action
+                  '(display-buffer-same-window)))
+             (occur regexp 1))
          (message "No node in %s binds to this driver" dtb))))))
 
 ;;;; Recipes
@@ -481,18 +483,27 @@ current C buffer, or else from a module you pick."
          (kernel-file (and (equal pn (yc-var project "PN"))
                            (yc-var project "FILE"))))
     (or (and kernel-file (assoc kernel-file versions))
-        (and version
-             (cl-find-if
-              (lambda (v)
-                (let ((file-version
-                       (cadr (split-string (file-name-base (car v)) "_"))))
-                  (and file-version
-                       (string-prefix-p
-                        (replace-regexp-in-string "[+%].*" "" file-version)
-                        version))))
-              versions))
+        (and version (yc-nav--version-match versions version))
         ;; bitbake-layers lists the preferred version first.
         (car versions))))
+
+(defun yc-nav--version-match (versions version)
+  "Return the entry of VERSIONS whose recipe file builds VERSION, or nil.
+VERSIONS is a list of (FILE . APPENDS)."
+  (let (best (best-length -1))
+    (dolist (v versions)
+      (let* ((file-version (cadr (split-string (file-name-base (car v)) "_")))
+             (stem (and file-version
+                        (replace-regexp-in-string "[+%].*" "" file-version))))
+        ;; foo_6.1.bb builds 6.1.38, but foo_1.1.bb neither 1.10 nor 1.1a.
+        ;; When foo_6.1.38.bb exists too, the longer match is the one.
+        (when (and stem
+                   (string-prefix-p stem version)
+                   (not (string-match-p
+                         "\\`[0-9A-Za-z]" (substring version (length stem))))
+                   (> (length stem) best-length))
+          (setq best v best-length (length stem)))))
+    best))
 
 (defun yc-nav--module-recipe (project module)
   (let* ((entry (yc-module project module))
@@ -784,7 +795,7 @@ has no debug info or the tool printed nothing."
            (goto-char (point-min)))
          (when mode (funcall mode))
          (view-mode 1)
-         (pop-to-buffer (current-buffer))))))))
+         (pop-to-buffer-same-window (current-buffer))))))))
 
 ;;;###autoload
 (defun yc-struct-layout (type module)

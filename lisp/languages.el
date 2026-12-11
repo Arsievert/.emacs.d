@@ -97,16 +97,22 @@
   :load-path "lisp/packages/"
   :mode ("\\.bb\\'" "\\.bbappend\\'" "\\.bbclass\\'" "\\.inc\\'"))
 
-;; Yocto build trees over TRAMP: recipes, kernel config, device tree,
-;; disassembly and oops decoding (local package: lisp/packages/yocto-companion/).
+;; Yocto build trees over TRAMP: recipes as bitbake sees them, what is in
+;; the image and why, kernel config, device tree, disassembly and oops
+;; decoding (local package: lisp/packages/yocto-companion/).
 ;; Everything lives under the C-c K prefix; C-c K K is a menu of it all.
+;; In recipe files `yc-bb-mode' makes M-. follow classes, includes,
+;; file:// entries, variables and tasks.
 (use-package yocto-companion
   :ensure nil
   :load-path "lisp/packages/yocto-companion/"
   :commands (yc-menu yc-guide
              yc-project-add yc-project-switch yc-project-info yc-refresh
              yc-oops-mode yc-oops-decode-region yc-disassemble
-             yc-config-show yc-recipe-visit yc-dtb-decompile yc-clangd-setup)
+             yc-config-show yc-recipe-visit yc-dtb-decompile yc-clangd-setup
+             yc-recipe-info yc-recipe-var yc-recipe-task yc-whence yc-unit
+             yc-package-info yc-layers-grep yc-bitbake)
+  :hook (bb-mode . yc-bb-mode)
   :bind-keymap ("C-c K" . yc-command-map)
   ;; Projects can be declared here, or added per machine with
   ;; M-x yc-project-add (kept out of git).  See `yc-projects' for the keys.

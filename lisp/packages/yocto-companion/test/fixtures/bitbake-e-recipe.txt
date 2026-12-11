@@ -1,0 +1,115 @@
+#
+# INCLUDE HISTORY:
+#
+# /workdir/builds/bitbake-builds/rpi02w/build/conf/bblayers.conf
+# /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/layer.conf
+# /workdir/builds/bitbake-builds/rpi02w/layers/meta-openembedded/meta-oe/conf/layer.conf
+# /workdir/builds/bitbake-builds/rpi02w/layers/meta-openembedded/meta-python/conf/layer.conf
+# /workdir/builds/bitbake-builds/rpi02w/layers/meta-openembedded/meta-networking/conf/layer.conf
+# /workdir/builds/bitbake-builds/rpi02w/layers/meta-raspberrypi/conf/layer.conf
+# /workdir/builds/bitbake-builds/rpi02w/layers/meta-rauc/conf/layer.conf
+# /workdir/builds/bitbake-builds/rpi02w/layers/meta-rauc-community/meta-rauc-raspberrypi/conf/layer.conf
+# /workdir/builds/bitbake-builds/rpi02w/layers/meta-usb-gadget-ethernet/conf/layer.conf
+# /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/classes-global/sanity.bbclass
+#
+# $OVERRIDES [2 operations]
+#   set /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/bitbake.conf:800
+#     "${TARGET_OS}:${TRANSLATED_TARGET_ARCH}:pn-${PN}:layer-${FILE_LAYERNAME}:${MACHINEOVERRIDES}:${DISTROOVERRIDES}:${CLASSOVERRIDE}:${TCOVERRIDE}${LIBCOVERRIDE}:forcevariable"
+#   set /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/documentation.conf:298
+#     [doc] "BitBake uses OVERRIDES to control what variables are overridden after BitBake parses recipes and configuration files."
+# pre-expansion value:
+#   "${TARGET_OS}:${TRANSLATED_TARGET_ARCH}:pn-${PN}:layer-${FILE_LAYERNAME}:${MACHINEOVERRIDES}:${DISTROOVERRIDES}:${CLASSOVERRIDE}:${TCOVERRIDE}${LIBCOVERRIDE}:forcevariable"
+OVERRIDES="linux:aarch64:pn-openssh:layer-core:rpi:aarch64:raspberrypi3:raspberrypi3-64:raspberrypi0-2w-64:datum:class-target:toolchain-gcc:libc-glibc:forcevariable"
+# $PACKAGES [4 operations]
+#   set /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/bitbake.conf:334
+#     "${PN}-src ${PN}-dbg ${PN}-staticdev ${PN}-dev ${PN}-doc ${PN}-locale ${PACKAGE_BEFORE_PN} ${PN}"
+#   set /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/documentation.conf:312
+#     [doc] "The list of packages to be created from the recipe."
+#   prepend /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/classes-recipe/ptest.bbclass:31
+#     "${@bb.utils.contains('PTEST_ENABLED', '1', '${PN}-ptest', '', d)}"
+#   prepend /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/recipes-connectivity/openssh/openssh_10.3p1.bb:199
+#     "${PN}-keygen ${PN}-scp ${PN}-ssh ${PN}-sshd ${PN}-sftp ${PN}-misc ${PN}-sftp-server"
+# pre-expansion value:
+#   "${PN}-keygen ${PN}-scp ${PN}-ssh ${PN}-sshd ${PN}-sftp ${PN}-misc ${PN}-sftp-server ${@bb.utils.contains('PTEST_ENABLED', '1', '${PN}-ptest', '', d)} ${PN}-src ${PN}-dbg ${PN}-staticdev ${PN}-dev ${PN}-doc ${PN}-locale ${PACKAGE_BEFORE_PN} ${PN}"
+PACKAGES="openssh-keygen openssh-scp openssh-ssh openssh-sshd openssh-sftp openssh-misc openssh-sftp-server  openssh-src openssh-dbg openssh-staticdev openssh-dev openssh-doc openssh-locale  openssh"
+# $SRC_URI [5 operations]
+#   append /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/bitbake.conf:734
+#     [vardepsexclude] "    APACHE_MIRROR     CPAN_MIRROR     DEBIAN_MIRROR     GENTOO_MIRROR     GNOME_GIT     GNOME_MIRROR     GNU_MIRROR     GNUPG_MIRROR     KERNELORG_MIRROR     SAMBA_MIRROR     SAVANNAH_GNU_MIRROR     SAVANNAH_NONGNU_MIRROR     SOURCEFORGE_MIRROR     XLIBS_MIRROR     XORG_MIRROR "
+#   set /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/bitbake.conf:745
+#     ""
+#   set /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/documentation.conf:383
+#     [doc] "The list of source files - local or remote. This variable tells the OpenEmbedded build system what bits to pull in for the build and how to pull them in."
+#   set /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/recipes-connectivity/openssh/openssh_10.3p1.bb:27
+#     "https://ftp.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-${PV}.tar.gz            file://sshd_config            file://ssh_config            file://init            ${@bb.utils.contains('DISTRO_FEATURES', 'pam', '${PAM_SRC_URI}', '', d)}            file://sshd.service            file://sshd.socket            file://sshd@.service            file://sshdgenkeys.service            file://vola"
+#   set /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/recipes-connectivity/openssh/openssh_10.3p1.bb:28
+#     [sha256sum] "56682a36bb92dcf4b4f016fd8ec8e74059b79a8de25c15d670d731e7d18e45f4"
+# pre-expansion value:
+#   "https://ftp.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-${PV}.tar.gz            file://sshd_config            file://ssh_config            file://init            ${@bb.utils.contains('DISTRO_FEATURES', 'pam', '${PAM_SRC_URI}', '', d)}            file://sshd.service            file://sshd.socket            file://sshd@.service            file://sshdgenkeys.service            file://volati"
+SRC_URI="https://ftp.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.3p1.tar.gz            file://sshd_config            file://ssh_config            file://init                        file://sshd.service            file://sshd.socket            file://sshd@.service            file://sshdgenkeys.service            file://volatiles.99_sshd            file://run-ptest            file://sshd_check_keys            file://0001-regress-banner.sh-log-input-and-output-files-on-erro.patch            "
+# $SYSTEMD_AUTO_ENABLE [2 operations]
+#   set /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/documentation.conf:399
+#     [doc] "For recipes that inherit the systemd class, this variable specifies whether the service you have specified in SYSTEMD_SERVICE should be started automatically or not."
+#   set /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/classes-recipe/systemd.bbclass:15
+#     [_defaultval] "enable"
+# pre-expansion value:
+#   "enable"
+SYSTEMD_AUTO_ENABLE="enable"
+# $SYSTEMD_SERVICE:openssh-sshd [2 operations]
+#   set /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/recipes-connectivity/openssh/openssh_10.3p1.bb:51
+#     "${@bb.utils.contains('PACKAGECONFIG','systemd-sshd-socket-mode','sshd.socket', '', d)} ${@bb.utils.contains('PACKAGECONFIG','systemd-sshd-service-mode','sshd.service', '', d)}"
+#   rename from SYSTEMD_SERVICE:${PN}-sshd data.py:97 [expandKeys]
+#     "${@bb.utils.contains('PACKAGECONFIG','systemd-sshd-socket-mode','sshd.socket', '', d)} ${@bb.utils.contains('PACKAGECONFIG','systemd-sshd-service-mode','sshd.service', '', d)}"
+# pre-expansion value:
+#   "${@bb.utils.contains('PACKAGECONFIG','systemd-sshd-socket-mode','sshd.socket', '', d)} ${@bb.utils.contains('PACKAGECONFIG','systemd-sshd-service-mode','sshd.service', '', d)}"
+SYSTEMD_SERVICE:openssh-sshd="sshd.socket "
+# $BBINCLUDED [2 operations]
+#   set cookerdata.py:506 [parseConfigurationFiles]
+#     "/workdir/builds/bitbake-builds/rpi02w/build/conf/bblayers.conf /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/layer.conf /workdir/builds/bitbake-builds/rpi02w/layers/meta-openembedded/meta-oe/conf/layer.conf /workdir/builds/bitbake-builds/rpi02w/layers/meta-openembedded/meta-python/conf/layer.conf /workdir/builds/bitbake-builds/rpi02w/layers/meta-openembedded/meta-"
+#   set ast.py:557 [finalize]
+#     "/workdir/builds/bitbake-builds/rpi02w/build/conf/bblayers.conf /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/layer.conf /workdir/builds/bitbake-builds/rpi02w/layers/meta-openembedded/meta-oe/conf/layer.conf /workdir/builds/bitbake-builds/rpi02w/layers/meta-openembedded/meta-python/conf/layer.conf /workdir/builds/bitbake-builds/rpi02w/layers/meta-openembedded/meta-"
+# pre-expansion value:
+#   "/workdir/builds/bitbake-builds/rpi02w/build/conf/bblayers.conf /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/layer.conf /workdir/builds/bitbake-builds/rpi02w/layers/meta-openembedded/meta-oe/conf/layer.conf /workdir/builds/bitbake-builds/rpi02w/layers/meta-openembedded/meta-python/conf/layer.conf /workdir/builds/bitbake-builds/rpi02w/layers/meta-openembedded/meta-ne"
+BBINCLUDED="/workdir/builds/bitbake-builds/rpi02w/build/conf/bblayers.conf /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/layer.conf /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/classes-global/sanity.bbclass /workdir/builds/bitbake-builds/rpi02w/build/classes/systemd.bbclass /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/classes-recipe/systemd.bbclass /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/recipes-connectivity/openssh/openssh_10.3p1.bb /workdir/builds/bitbake-builds/rpi02w/layers/meta-ssh-hardening/recipes-connectivity/openssh/openssh_%.bbappend"
+# $PN [2 operations]
+#   set /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/bitbake.conf:243
+#     "${@bb.parse.vars_from_file(d.getVar('FILE', False),d)[0] or 'defaultpkgname'}"
+#   set /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/documentation.conf:325
+#     [doc] "PN refers to a recipe name in the context of a file used by the OpenEmbedded build system as input to create a package. It refers to a package name in the context of a file created or produced by the OpenEmbedded build system."
+# pre-expansion value:
+#   "${@bb.parse.vars_from_file(d.getVar('FILE', False),d)[0] or 'defaultpkgname'}"
+PN="openssh"
+# $DEFAULT_TEST_SUITES [5 operations]
+#   :remove[rpi] /workdir/builds/bitbake-builds/rpi02w/layers/meta-raspberrypi/conf/layer.conf:36
+#     "parselogs"
+#   :append[rpi] /workdir/builds/bitbake-builds/rpi02w/layers/meta-raspberrypi/conf/layer.conf:37
+#     " parselogs_rpi"
+#   :append[rpi] /workdir/builds/bitbake-builds/rpi02w/layers/meta-raspberrypi/conf/machine/include/rpi-default-settings.inc:8
+#     " parselogs_rpi"
+#   :remove[rpi] /workdir/builds/bitbake-builds/rpi02w/layers/meta-raspberrypi/conf/machine/include/rpi-default-settings.inc:9
+#     " parselogs"
+#   override[pn-meta-oe-ptest-image]:set /workdir/builds/bitbake-builds/rpi02w/layers/meta-openembedded/meta-oe/conf/layer.conf:121
+#     " ${PTESTTESTSUITE}"
+# pre-expansion value:
+#   " parselogs_rpi parselogs_rpi"
+DEFAULT_TEST_SUITES=" parselogs_rpi parselogs_rpi"
+#   set /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/conf/documentation.conf:173
+#     [doc] "The default set of directories the OpenEmbedded build system uses when searching for patches and files. It is defined in the base.bbclass class found in meta/classes in the Source Directory. Do not hand-edit the FILESPATH variable."
+#   set /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/classes-global/base.bbclass:75
+#     "${@base_set_filespath(["${FILE_DIRNAME}/${BP}", "${FILE_DIRNAME}/${BPN}", "${FILE_DIRNAME}/files"], d)}"
+# pre-expansion value:
+#   "${@base_set_filespath(["${FILE_DIRNAME}/${BP}", "${FILE_DIRNAME}/${BPN}", "${FILE_DIRNAME}/files"], d)}"
+FILESPATH="/workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/recipes-connectivity/openssh/openssh-10.3p1/datum:/workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/recipes-connectivity/openssh/openssh/:/workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/recipes-connectivity/openssh/files/"
+
+# line: 362, file: /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta/classes-global/utils.bbclass
+check_git_config() {
+	if ! git config user.email > /dev/null ; then
+		git config --local user.email "oe.patch@oe"
+	fi
+	if ! git config user.name > /dev/null ; then
+		git config --local user.name "OpenEmbedded"
+	fi
+}
+
+python do_package_qa_setscene () {
+    sstate_setscene(d)
+}

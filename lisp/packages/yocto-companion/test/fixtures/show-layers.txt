@@ -1,0 +1,6 @@
+layer                 path                                                                    priority
+========================================================================================================
+core                  /workdir/builds/bitbake-builds/rpi02w/layers/openembedded-core/meta     5
+raspberrypi           /workdir/builds/bitbake-builds/rpi02w/layers/meta-raspberrypi           9
+meta-ssh-hardening    /workdir/builds/bitbake-builds/rpi02w/layers/meta-ssh-hardening         13
+meta-datum-distro     /workdir/builds/bitbake-builds/rpi02w/layers/meta-datum-distro          16

@@ -1,0 +1,102 @@
+@@yc-section manifest
+busybox cortexa53-nocrypto 1.37.0-r0
+datum-hostname all 1.0-r0
+device-identity-persist all 1.0-r0
+libc6 cortexa53-nocrypto 2.43+git0+e9517114ac-r1
+openssl-bin cortexa53-nocrypto 3.5.6-r0
+packagegroup-core-boot raspberrypi0_2w_64 1.0-r0
+packagegroup-datum-base all 1.0-r0
+systemd cortexa53-nocrypto 1:259.5-r0
+wpa-supplicant cortexa53-nocrypto 2.11-r0
+@@yc-section roots
+mip,packagegroup-core-boot
+mip,packagegroup-datum-base
+mip,run-postinsts
+@@yc-section pkgdata
+busybox	PN		busybox
+busybox	PV		1.37.0
+busybox	SUMMARY		Tiny versions of many common UNIX utilities in a single small executable
+busybox	RDEPENDS	busybox	update-alternatives-opkg glibc (>= 2.43+git0+e9517114ac)
+busybox	RPROVIDES	busybox	 /bin/sh /bin/ash
+busybox	RRECOMMENDS	busybox	busybox-udhcpc
+busybox	PKG	busybox	busybox
+busybox	FILES_INFO	busybox	{"/etc/busybox.links.nosuid": 2796, "/etc/busybox.links.suid": 107, "/usr/bin/busybox": 14, "/usr/bin/busybox.nosuid": 658184, "/usr/bin/busybox.suid": 67768, "/usr/bin/sh": 14}
+busybox	pkg_postinst	busybox	set -e\n\ntest -n 2 > /dev/null || alias test='busybox test'\nif test "x$D" = "x"; then\n    # Remove busybox.nosuid if it's a symlink, because this situation i
+datum-hostname	PN		datum-hostname
+datum-hostname	PV		1.0
+datum-hostname	SUMMARY		datum: derive hostname / machine-info / login banner from identity cert
+datum-hostname	RDEPENDS	datum-hostname	device-identity-persist openssl-bin
+datum-hostname	PKG	datum-hostname	datum-hostname
+datum-hostname	FILES_INFO	datum-hostname	{"/etc/issue": 10, "/etc/issue.net": 10, "/etc/machine-info": 17, "/usr/lib/systemd/system-preset/98-datum-hostname.preset": 30, "/usr/lib/systemd/system/datum-hostname.service": 838, "/usr/sbin/datum-hostname": 2322}
+datum-hostname	pkg_postinst	datum-hostname	#!/bin/sh\nset -e\nif type systemctl >/dev/null 2>/dev/null; then\n\tOPTS=""\n\n\tif [ -n "$D" ]; then\n\t\tOPTS="--root=$D"\n\tfi\n\n\tif [ "enable" = "enable" ]; then\n\t\tfor service in datum-hostname.service; do\n\t\t\tsystemctl ${OPTS} enable "$service"\n\t\tdone\n\n\t\tfor service in ; do\n\t\t\tsystemctl --global ${OPTS} enable "$service"\n\t\tdone\n\tfi\n\n\tif [ -z "$D" ] && systemctl >/dev/null 2>/dev/null; then\n\t\t# Reload only system service manager\n\t\t# --global for daemon-reload is not supported: https://github.com/systemd/systemd/issues/19284\n\t\tsystemctl daemon-reload\n\t\t[ -n "datum-hostname.service" ] && \\\n\t\t\tsystemctl preset datum-hostname.service\n\n\t\t[ -n "" ] && \\\n\t\t\tsystemctl --global preset \n\n\t\tif [ "enable" = "enable" ]; then\n\t\t\t# --global flag for restart is not supported by systemd (see above)\n\t\t\t[ -n "datum-hostname.service" ] && \\\n\t\t\t\tsystemctl --no-block restart datum-hostname.service\n\t\tfi\n\tfi\nfi\n
+device-identity-persist	PN		device-identity-persist
+device-identity-persist	PV		1.0
+device-identity-persist	SUMMARY		Persist per-device unified identity keypair on /data
+device-identity-persist	RDEPENDS	device-identity-persist	openssh-keygen openssl-bin util-linux-flock
+device-identity-persist	PKG	device-identity-persist	device-identity-persist
+device-identity-persist	FILES_INFO	device-identity-persist	{}
+device-identity-persist	pkg_postinst	device-identity-persist	#!/bin/sh\nset -e\nif type systemctl >/dev/null 2>/dev/null; then\n\tOPTS=""\n\n\tif [ -n "$D" ]; then\n\t\tOPTS="--root=$D"\n\tfi\n\n\tif [ "enable" = "enable"
+libc6	PN		glibc
+libc6	PV		2.43+git
+libc6	SUMMARY		GLIBC (GNU C Library)
+libc6	RPROVIDES	glibc	eglibc rtld(GNU_HASH) glibc (=2.43+git0+e9517114ac)
+libc6	RRECOMMENDS	glibc	ldconfig
+libc6	PKG	glibc	libc6
+libc6	FILES_INFO	glibc	{"/etc/ld.so.conf": 33, "/usr/lib/ld-linux-aarch64.so.1": 200664, "/usr/lib/libBrokenLocale.so.1": 67760, "/usr/lib/libanl.so.1": 67672, "/usr/lib/libc.so.6": 1716584, "/usr/lib/libdl.so.2": 67672, "/usr/lib/libm.so.6": 723112, "/usr/lib/libmvec.so.1": 264360, "/usr/lib/libnsl.so.1": 133280, "/usr/lib/libnss_compat.so.2": 68144, "/usr/lib/libnss_dns.so.2": 67680, "/usr/lib/libnss_files.so.2": 67680, "/usr/lib/libpthread.so.0": 67680, "/usr/lib/libresolv.so.2": 67968, "/usr/lib/librt.so.1": 67744, "/usr/lib/libutil.so.1": 67680}
+libc6	pkg_postinst	glibc	#!/bin/sh\nset -e\nif [ x"$D" = "x" ]; then\n\tif [ -x /sbin/ldconfig ]; then /sbin/ldconfig ; fi\nfi\n
+openssl-bin	PN		openssl
+openssl-bin	PV		3.5.6
+openssl-bin	SUMMARY		Secure Socket Layer
+openssl-bin	RDEPENDS	openssl-bin	openssl-conf glibc (>= 2.43+git0+e9517114ac) libcrypto (>= 3.5.6) libssl (>= 3.5.6)
+openssl-bin	PKG	openssl-bin	openssl-bin
+openssl-bin	FILES_INFO	openssl-bin	{"/usr/bin/openssl": 1082896}
+packagegroup-core-boot	PN		packagegroup-core-boot
+packagegroup-core-boot	PV		1.0
+packagegroup-core-boot	SUMMARY		Minimal boot requirements
+packagegroup-core-boot	RDEPENDS	packagegroup-core-boot	base-files base-passwd busybox keymaps netbase shadow-base systemd update-alternatives-opkg
+packagegroup-core-boot	RRECOMMENDS	packagegroup-core-boot	                           
+packagegroup-core-boot	PKG	packagegroup-core-boot	packagegroup-core-boot
+packagegroup-core-boot	FILES_INFO	packagegroup-core-boot	{}
+packagegroup-datum-base	PN		packagegroup-datum-base
+packagegroup-datum-base	PV		1.0
+packagegroup-datum-base	SUMMARY		datum base runtime: distro-level security policy bits
+packagegroup-datum-base	RDEPENDS	packagegroup-datum-base	datum-hostname datum-journal-persist net-hardening nftables-rules
+packagegroup-datum-base	PKG	packagegroup-datum-base	packagegroup-datum-base
+packagegroup-datum-base	FILES_INFO	packagegroup-datum-base	{}
+systemd	PN		systemd
+systemd	PV		259.5
+systemd	SUMMARY		A System and service manager
+systemd	RDEPENDS	systemd	base-files base-passwd dbus kmod ldconfig libkmod libnss-myhostname libnss-resolve libnss-systemd shadow systemd-serialgetty systemd-udev-rules udev (= 1:259.5-r0) update-alternatives-opkg util-linux-agetty util-linux-fsck util-linux-mkswap util-linux-mount util-linux-swaponoff util-linux-umount
+systemd	RRECOMMENDS	systemd	 systemd-crypt systemd-mime systemd-networkd systemd-extra-utils                       udev-hwdb                       e2fsprogs-e2fsck                       kernel-module-autofs4 kernel-module-unix kernel-module-ipv6 kernel-module-sch-fq-codel                       os-release                      
+systemd	PKG	systemd	systemd
+systemd	FILES_INFO	systemd	{"/usr/lib/systemd/system/systemd-time-wait-sync.service": 1209, "/usr/lib/systemd/systemd-time-wait-sync": 67680}
+systemd	pkg_postinst	systemd	set -e\n\tupdate-alternatives --install /usr/sbin/halt halt /usr/bin/systemctl 300\n\tupdate-alternatives --install /usr/sbin/reboot reboot /usr/bin/systemctl 3
+wpa-supplicant	PN		wpa-supplicant
+wpa-supplicant	PV		2.11
+wpa-supplicant	SUMMARY		Client for Wi-Fi Protected Access (WPA)
+wpa-supplicant	RDEPENDS	wpa-supplicant	dbus-lib (>= 1.16.2) glibc (>= 2.43+git0+e9517114ac) libcrypto (>= 3.5.6) libnl (>= 3.12.0) libnl-genl (>= 3.12.0) libnl-route (>= 3.12.0) libssl (>= 3.5.6)
+wpa-supplicant	RRECOMMENDS	wpa-supplicant	wpa-supplicant-passphrase wpa-supplicant-cli wpa-supplicant-plugins
+wpa-supplicant	PKG	wpa-supplicant	wpa-supplicant
+wpa-supplicant	FILES_INFO	wpa-supplicant	{"/etc/systemd/system/wpa_supplicant@wlan0.service.d/10-data-conf.conf": 85, "/usr/lib/systemd/system/wpa_supplicant@.service": 405}
+wpa-supplicant	pkg_postinst	wpa-supplicant	set -e\n\t# If we're offline, we don't need to do this.\n\tif [ "x$D" = "x" ]; then\n\t\tkillall -q -HUP dbus-daemon || true\n\tfi\nif type systemctl >/dev/null
+@@yc-section rootfs
+usr/sbin/datum-hostname	
+usr/sbin/wpa_supplicant	
+usr/lib/systemd/system/datum-hostname.service	
+usr/lib/systemd/system/wpa_supplicant.service	
+usr/lib/systemd/system/wpa_supplicant@.service	
+usr/lib/systemd/system/systemd-time-wait-sync.service	
+usr/lib/systemd/system-preset/98-datum-hostname.preset	
+usr/lib/systemd/systemd-time-wait-sync	
+usr/lib/libc.so.6	
+etc/systemd/system/wpa_supplicant@wlan0.service.d/10-data-conf.conf	
+etc/systemd/system/multi-user.target.wants/wpa_supplicant.service	/usr/lib/systemd/system/wpa_supplicant.service
+etc/systemd/system/multi-user.target.wants/wpa_supplicant@wlan0.service	/usr/lib/systemd/system/wpa_supplicant@.service
+etc/systemd/system/multi-user.target.wants/datum-apps.service	/usr/lib/systemd/system/datum-apps.service
+etc/systemd/system/multi-user.target.wants/remote-fs.target	/usr/lib/systemd/system/remote-fs.target
+etc/systemd/system/sysinit.target.wants/datum-hostname.service	/usr/lib/systemd/system/datum-hostname.service
+etc/systemd/system/dbus-fi.w1.wpa_supplicant1.service	/usr/lib/systemd/system/wpa_supplicant.service
+etc/systemd/system/systemd-time-wait-sync.service	/dev/null
+etc/issue	/run/issue
+etc/issue.net	/run/issue
+@@yc-section end

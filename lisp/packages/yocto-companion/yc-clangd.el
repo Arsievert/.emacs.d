@@ -24,12 +24,12 @@
 ;; module) for clangd: it runs the kernel's own
 ;; scripts/clang-tools/gen_compile_commands.py against the build
 ;; directory and writes a .clangd file that drops the GCC-only flags
-;; clangd rejects.  Eglot then starts clangd on the remote by itself when
-;; you visit a file over TRAMP.
+;; clangd rejects.  Eglot then starts clangd on the remote when you
+;; visit a file over TRAMP.
 ;;
-;; The two things that usually go wrong are reported instead of failing
-;; silently: clangd missing on the remote, and a build directory with no
-;; .cmd files (rm_work, or a kernel restored from sstate).
+;; Two common problems are reported: clangd missing on the remote, and a
+;; build directory with no .cmd files (rm_work, or a kernel restored
+;; from sstate).
 
 ;;; Code:
 

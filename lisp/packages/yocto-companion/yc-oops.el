@@ -26,9 +26,9 @@
 ;; and `yc-oops-decode-region' annotates a whole backtrace.
 ;;
 ;; The resolver looks the symbol up in the object's own symbol table and
-;; hands symbol address + offset to addr2line, which is what the
-;; kernel's scripts/faddr2line does, minus its bash and awk dependencies
-;; and with the address kept so the instruction can be highlighted.
+;; passes symbol address + offset to addr2line.  This is what the
+;; kernel's scripts/faddr2line does, but without bash and awk, and the
+;; address is kept so the instruction can be highlighted.
 
 ;;; Code:
 

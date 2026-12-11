@@ -20,7 +20,7 @@
 
 ;;; Commentary:
 
-;; Getting from one part of a Yocto build to the related part:
+;; Navigation between related parts of a Yocto build:
 ;;
 ;;   recipes       a recipe, its bbappends, its work directory and task logs
 ;;   kernel config value in the built .config, Kconfig entry, and the
@@ -28,9 +28,9 @@
 ;;   symbols       which module exports a symbol, and where
 ;;   device tree   decompiled .dtb, compatible string <-> driver
 ;;
-;; plus a few small helpers (struct layout, gdb list, dyndbg strings).
-;; Lookups are answered from the local index where possible; anything
-;; that has to search the tree is one remote grep.
+;; Also a few small helpers (struct layout, gdb list, dyndbg strings).
+;; Lookups use the local index where possible; a search of the tree is
+;; one remote grep.
 
 ;;; Code:
 
@@ -38,17 +38,22 @@
 
 ;;;; Grep helper
 
-(defun yc-nav--grep (project script)
-  "Run SCRIPT for PROJECT and return its hits as a list of (FILE LINE TEXT).
-SCRIPT must print grep -n style lines with absolute remote paths."
+(defun yc-nav--parse-grep (output)
+  "Parse grep -n style OUTPUT into a list of (FILE LINE TEXT).
+Only lines with an absolute path count."
   (let (hits)
-    (dolist (line (split-string (cdr (yc--call project script)) "\n" t))
+    (dolist (line (split-string output "\n" t))
       (when (string-match "\\`\\(/[^:\n]+\\):\\([0-9]+\\):\\(.*\\)\\'" line)
         (push (list (match-string 1 line)
                     (string-to-number (match-string 2 line))
                     (string-trim (match-string 3 line)))
               hits)))
     (nreverse hits)))
+
+(defun yc-nav--grep (project script)
+  "Run SCRIPT for PROJECT and return its hits as a list of (FILE LINE TEXT).
+SCRIPT must print grep -n style lines with absolute remote paths."
+  (yc-nav--parse-grep (cdr (yc--call project script))))
 
 (defun yc-nav--choose (project hits prompt)
   "Visit one of HITS, lists of (FILE LINE TEXT), asking with PROMPT if many."
@@ -196,7 +201,7 @@ nil if SYMBOL is not exported."
 
 ;;;###autoload
 (defun yc-symbol-definition (symbol)
-  "Visit the definition of exported SYMBOL without help from clangd.
+  "Visit the definition of exported SYMBOL without clangd.
 Finds the EXPORT_SYMBOL line through Module.symvers and then the
 definition above it."
   (interactive (list (yc-nav--read-symbol "Definition of exported symbol")))
@@ -433,42 +438,6 @@ done"
                  (concat "module " (string-join modules ", "))
                "a built-in driver"))))
 
-(defun yc-nav--buffer-compatibles ()
-  "Compatible strings in the of_device_id tables of the current buffer."
-  (let (result)
-    (save-excursion
-      (goto-char (point-min))
-      (while (re-search-forward "\\.compatible[ \t]*=[ \t]*\"\\([^\"\n]+\\)\""
-                                nil t)
-        (cl-pushnew (match-string-no-properties 1) result :test #'equal)))
-    (nreverse result)))
-
-;;;###autoload
-(defun yc-driver-nodes (compatibles dtb)
-  "List the nodes of device tree DTB that bind to COMPATIBLES.
-Interactively the strings come from the of_device_id tables of the
-current C buffer, or else from a module you pick."
-  (interactive
-   (let* ((project (yc-current-project))
-          (here (and (derived-mode-p 'c-mode 'c-ts-mode)
-                     (yc-nav--buffer-compatibles))))
-     (list (or here
-               (let ((module (yc-read-module project "Nodes bound to module")))
-                 (or (gethash module (cdr (yc--compatible-tables project)))
-                     (user-error "%s has no device tree match table" module))))
-           (yc-nav--read-dtb project))))
-  (yc-nav--decompile
-   (yc-current-project) dtb
-   (lambda ()
-     (let ((regexp (concat "compatible = .*\""
-                           (regexp-opt compatibles t) "\"")))
-       (if (save-excursion (goto-char (point-min))
-                           (re-search-forward regexp nil t))
-           (let ((display-buffer-overriding-action
-                  '(display-buffer-same-window)))
-             (occur regexp 1))
-         (message "No node in %s binds to this driver" dtb))))))
-
 ;;;; Recipes
 
 (defvar yc-recipe-history nil)
@@ -495,8 +464,8 @@ VERSIONS is a list of (FILE . APPENDS)."
       (let* ((file-version (cadr (split-string (file-name-base (car v)) "_")))
              (stem (and file-version
                         (replace-regexp-in-string "[+%].*" "" file-version))))
-        ;; foo_6.1.bb builds 6.1.38, but foo_1.1.bb neither 1.10 nor 1.1a.
-        ;; When foo_6.1.38.bb exists too, the longer match is the one.
+        ;; foo_6.1.bb builds 6.1.38, but foo_1.1.bb builds neither 1.10
+        ;; nor 1.1a.  If foo_6.1.38.bb exists too, the longer match wins.
         (when (and stem
                    (string-prefix-p stem version)
                    (not (string-match-p
@@ -512,12 +481,60 @@ VERSIONS is a list of (FILE . APPENDS)."
                        (match-string 1 path))))
     (yc-nav--recipe project (plist-get entry :recipe) version)))
 
+(defvar yc-last-recipe nil
+  "The recipe most recently named in a command, as (PROJECT . PN).
+Used as the default when the buffer does not suggest a recipe.")
+
+(defun yc-context-recipe (&optional project)
+  "The recipe the current buffer suggests, else the last one used.
+A recipe file or bbappend suggests its own recipe, a file in a work
+directory the recipe built there, and a yocto-companion view the recipe
+it shows.  PROJECT limits the fallback to a recipe of that project."
+  (or (bound-and-true-p yc-view-recipe)
+      (yc-nav--context-recipe)
+      (and (or (null project) (equal (car yc-last-recipe) project))
+           (cdr yc-last-recipe))))
+
+(defun yc-nav--recipe-annotation (project)
+  "Annotation function for recipe names of PROJECT: layer, version, appends."
+  (let ((recipes (yc-recipes project)))
+    (lambda (pn)
+      (let* ((versions (cdr (assoc pn recipes)))
+             (file (car (car versions)))
+             (appends (cdr (car versions))))
+        (when file
+          (format "  %-24s %-14s %s"
+                  (or (car (yc-layer-of project file)) "")
+                  (or (cadr (split-string (file-name-base file) "_")) "")
+                  (pcase (length appends)
+                    (0 "")
+                    (1 "1 bbappend")
+                    (n (format "%d bbappends" n)))))))))
+
+(defun yc-read-recipe (project &optional prompt any)
+  "Read a recipe name of PROJECT with completion.
+PROMPT defaults to \"Recipe\".  The default is `yc-context-recipe'.
+With ANY, a name that is not in the layers is accepted too: variants
+such as foo-native have no recipe file of their own."
+  (let* ((recipes (yc-recipes project))
+         (context (yc-context-recipe project))
+         (default (and context (or any (assoc context recipes)) context))
+         (annotate (yc-nav--recipe-annotation project))
+         (pn (completing-read
+              (format-prompt (or prompt "Recipe") default)
+              (lambda (string pred action)
+                (if (eq action 'metadata)
+                    `(metadata (category . yc-recipe)
+                               (annotation-function . ,annotate))
+                  (complete-with-action action recipes string pred)))
+              nil (not any) nil 'yc-recipe-history default)))
+    (setq yc-last-recipe (cons project pn))
+    pn))
+
 ;;;###autoload
 (defun yc-recipe-visit (pn)
   "Visit the recipe file for PN."
-  (interactive
-   (list (completing-read "Recipe: " (yc-recipes (yc-current-project))
-                          nil t nil 'yc-recipe-history)))
+  (interactive (list (yc-read-recipe (yc-current-project))))
   (let ((project (yc-current-project)))
     (yc-visit-remote project (car (yc-nav--recipe project pn)))))
 
@@ -527,15 +544,27 @@ VERSIONS is a list of (FILE . APPENDS)."
       (0 (message "%s has no bbappends" (file-name-nondirectory (car recipe))))
       (1 (yc-visit-remote project (car appends)))
       (_ (yc-visit-remote
-          project (completing-read "bbappend: " appends nil t))))))
+          project
+          (completing-read
+           "bbappend (in the order they apply): "
+           (lambda (string pred action)
+             (if (eq action 'metadata)
+                 `(metadata
+                   (display-sort-function . identity)
+                   (cycle-sort-function . identity)
+                   (annotation-function
+                    . ,(lambda (file)
+                         (let ((layer (yc-layer-of project file)))
+                           (and layer (format "  %s (priority %d)"
+                                              (nth 0 layer) (nth 2 layer)))))))
+               (complete-with-action action appends string pred)))
+           nil t))))))
 
 ;;;###autoload
 (defun yc-recipe-bbappends (pn)
   "Visit a bbappend of recipe PN."
-  (interactive
-   (list (completing-read "bbappends of recipe: "
-                          (yc-recipes (yc-current-project))
-                          nil t nil 'yc-recipe-history)))
+  (interactive (list (yc-read-recipe (yc-current-project)
+                                     "bbappends of recipe")))
   (let ((project (yc-current-project)))
     (yc-nav--visit-appends project (yc-nav--recipe project pn))))
 
@@ -622,9 +651,9 @@ Works in recipe files and in anything under a recipe's work directory."
   (let* ((workdirs (or (yc-workdirs project)
                        (user-error "No recipe work directories under %s"
                                    (yc-var project "TMPDIR"))))
-         (default (car (assoc (yc-nav--context-recipe) workdirs)))
+         (default (car (assoc (yc-context-recipe project) workdirs)))
          (describe (lambda (dir)
-                     ;; ARCH/PV, the two things that tell copies apart.
+                     ;; ARCH/PV distinguishes copies of a recipe.
                      (format "%s/%s"
                              (file-name-nondirectory
                               (directory-file-name
@@ -656,9 +685,9 @@ Works in recipe files and in anything under a recipe's work directory."
 ;;;###autoload
 (defun yc-recipe-workdir (workdir)
   "Browse recipe work directory WORKDIR in Dired.
-Interactively, pick from the recipes that have been built.  That is
-where the unpacked source, the build output, the packaging trees and
-the task logs (temp/) of a recipe live."
+Interactively, pick from the recipes that have been built.  The work
+directory holds the unpacked source, build output, packaging trees and
+task logs (temp/) of a recipe."
   (interactive (list (yc-nav--read-workdir (yc-current-project)
                                            "Work directory of")))
   (dired (yc--remote (yc-current-project) (file-name-as-directory workdir))))
@@ -693,7 +722,7 @@ that produced the log."
 
 (defun yc-log-run-script ()
   "Visit the run.do_TASK script that produced the task log in this buffer.
-It is the exact shell (or Python) bitbake executed."
+It is the shell (or Python) script bitbake ran."
   (interactive)
   (let* ((log (or buffer-file-name (user-error "Not visiting a task log")))
          (name (file-name-nondirectory log))
@@ -768,8 +797,8 @@ removed them)" pn))
 
 (defun yc-nav--debug-guard (project module sections)
   "Shell text that stops early unless MODULE has one of SECTIONS.
-MODULE is a module index entry; SECTIONS is a grep -E pattern.  The
-tools that read debug info fail with baffling errors without it."
+MODULE is a module index entry; SECTIONS is a grep -E pattern.
+Without debug info the tools fail with unclear errors."
   (format "%s -S %s 2>/dev/null | grep -qE %s || { echo '@@yc-nodebug'; exit 0; }\n"
           (yc--q (yc-tool project "readelf"))
           (yc--q (plist-get module :path))

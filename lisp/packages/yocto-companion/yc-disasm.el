@@ -20,18 +20,18 @@
 
 ;;; Commentary:
 
-;; `objdump -dSlr' on one function of a module, an object file or
-;; vmlinux, shown in an `asm-mode' buffer reduced to the instructions
-;; and the source lines they come from.  The file:line annotations are
-;; taken out of the text and remembered, so that every line leads back
-;; to the source.  `yc-disassemble-at-point' goes the other
-;; way, from a C line to its instructions.
+;; Runs `objdump -dSlr' on one function of a module, an object file or
+;; vmlinux and shows the result in an `asm-mode' buffer, reduced to the
+;; instructions and their source lines.  The file:line annotations are
+;; removed from the text and kept as text properties, so every line
+;; links to its source.  `yc-disassemble-at-point' goes the other way,
+;; from a C line to its instructions.
 ;;
 ;; Functions are selected by address range rather than
 ;; --disassemble=NAME: a module's init function is aliased to
 ;; init_module, static functions can share a name, and GCC renames
-;; clones to NAME.constprop.0, all of which the symbol table handles and
-;; the name match does not.
+;; clones to NAME.constprop.0.  The symbol table handles all of these;
+;; matching by name does not.
 
 ;;; Code:
 
@@ -54,10 +54,10 @@
 (define-derived-mode yc-disasm-mode asm-mode "yc-Disasm"
   "Major mode for disassembly produced by yocto-companion.
 \\{yc-disasm-mode-map}"
-  ;; Since Emacs 31 `asm-mode' ends by installing a keymap of its own for
-  ;; the comment character, which loses this mode's keys.  Put them back.
-  ;; Evil has worked out its keymaps by then, from the map that is now
-  ;; gone; have it look again or the keys below are not there.
+  ;; Since Emacs 31 `asm-mode' installs its own keymap for the comment
+  ;; character, which drops this mode's keys.  Restore them.  Evil has
+  ;; already read the old keymap by then, so make it read the keymaps
+  ;; again.
   :after-hook (progn
                 (use-local-map yc-disasm-mode-map)
                 (when (and (bound-and-true-p evil-local-mode)
@@ -70,9 +70,9 @@
 (with-eval-after-load 'evil
   (when (fboundp 'evil-set-initial-state)
     (evil-set-initial-state 'yc-disasm-mode 'motion))
-  ;; Evil's own keys come before the mode's, so say which ones the mode
-  ;; gets, whatever state the buffer ends up in.  g and n keep their evil
-  ;; meaning (gg, search again): refresh is gr and the next highlight ]].
+  ;; Evil's keys take priority over the mode's, so bind the mode's keys
+  ;; in evil too, for every state.  g and n keep their evil meaning (gg,
+  ;; search again): refresh is gr and next highlight is ]].
   (when (fboundp 'evil-define-key*)
     (evil-define-key* '(motion normal) yc-disasm-mode-map
       (kbd "RET") #'yc-disasm-goto-source
@@ -134,7 +134,7 @@ done
 
 (defcustom yc-disasm-show-source nil
   "Non-nil means a disassembly shows source lines between instructions.
-Either way every instruction leads back to its source line.
+Every instruction links to its source line either way.
 \\<yc-disasm-mode-map>\\[yc-disasm-toggle-source] in a disassembly buffer \
 switches it."
   :type 'boolean
@@ -163,17 +163,16 @@ switches it."
 
 (defun yc-disasm--clean ()
   "Reduce the objdump -dSlr output in the buffer to code and its source.
-The file:line and FUNCTION(): lines go; what they say is kept on the
-lines they govern, as the text property `yc-disasm-where', a cons
-\(PATH . LINE), so that every line still leads back to its source.
+The file:line and FUNCTION(): lines are removed.  Their content is kept
+as the text property `yc-disasm-where', a cons (PATH . LINE), on the
+lines they apply to, so every line still links to its source.
 
 Of the source text objdump prints under a file:line, the last line is
-the one the instructions come from and the lines above it are context.
-The context loses what does not help reading the code: blank lines,
-comments, and the end of the previous function, which objdump shows
-above a function's first line.  objdump prints a source line only the
-first time it comes up; here it is shown again whenever the instructions
-return to it, so that code is never under a line it is not from."
+the one the instructions come from; the lines above it are context.
+Blank lines, comments and the end of the previous function are dropped
+from the context.  objdump prints a source line only the first time it
+comes up.  Here it is shown again each time the instructions return to
+it, so code never appears under the wrong line."
   (goto-char (point-min))
   (skip-chars-forward "\n")
   (delete-region (point-min) (point))
@@ -202,7 +201,7 @@ return to it, so that code is never under a line it is not from."
            (lines
             (puthash new (car lines) known)
             (let ((context (cdr lines)) keep)
-              ;; A brace in the first column ends the function before.
+              ;; A brace in the first column ends the previous function.
               (while (and context (not (string-prefix-p "}" (car context))))
                 (unless (string-match-p yc-disasm--comment-regexp
                                         (car context))
@@ -215,7 +214,7 @@ return to it, so that code is never under a line it is not from."
             (yc-disasm--source-line (gethash new known) new)))
           (setq where new)))
        (t
-        ;; A function label starts afresh.
+        ;; A function label starts a new function: no source line yet.
         (when (looking-at-p "^[0-9a-f]+ <.*>:$")
           (setq where nil))
         (when where
@@ -290,7 +289,7 @@ SUFFIX is matched against the end of the source path."
         (setq yc-disasm--context
               (append (list :project project :module module :symbol symbol)
                       context))
-        ;; What this is goes above the listing, not into it.
+        ;; Describe the listing in the header line, not in the text.
         (setq header-line-format
               (concat " " name "  " symbol "  (" project ")"
                       (cond (nodebug
@@ -369,7 +368,7 @@ takes NAME.suffix clones, :whole falls back to the whole object."
 (defun yc-read-symbol (project module &optional default)
   "Read a function symbol of MODULE (an index entry) for PROJECT."
   (if (eq (plist-get module :origin) 'vmlinux)
-      ;; vmlinux has six figures of symbols; do not ship them over.
+      ;; vmlinux has hundreds of thousands of symbols; do not fetch them.
       (read-string (format-prompt "Kernel function" default)
                    nil 'yc-symbol-history default)
     (let ((symbols (yc-disasm--symbols project module)))
@@ -426,7 +425,7 @@ takes NAME.suffix clones, :whole falls back to the whole object."
 
 (defun yc-disasm--function-at-point ()
   "Name of the C function around point, assuming kernel brace style.
-cc-mode's own guess trips over macros such as noinline and __init."
+cc-mode's own guess fails on macros such as noinline and __init."
   (save-excursion
     (let ((pos (point)) brace start names)
       (end-of-line)
@@ -505,7 +504,8 @@ With OTHER-WINDOW, use another window."
   (yc-disasm-goto-source t))
 
 (defun yc-disasm-toggle-source ()
-  "Show or hide the source lines between instructions, here and from now on."
+  "Show or hide the source lines between instructions.
+Applies to this buffer and to later disassemblies."
   (interactive)
   (setq yc-disasm-show-source (not yc-disasm-show-source))
   (yc-disasm-refresh))

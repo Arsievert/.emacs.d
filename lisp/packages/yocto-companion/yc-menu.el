@@ -20,25 +20,27 @@
 
 ;;; Commentary:
 
-;; Two ways to find out what yocto-companion can do.
+;; The menu and the guide: two ways to see what yocto-companion can do.
 ;;
 ;; `yc-menu' is a transient menu of every command, grouped by what you
 ;; are trying to do.  Its header shows the current project and whatever
 ;; is under point that a command could act on.  The keys are the same
-;; as in `yc-command-map', so the menu doubles as a cheat sheet.
+;; as in `yc-command-map', so the menu also works as a key reference.
 ;;
 ;; `yc-guide' is a buffer with a setup checklist (is there a project, is
 ;; its container up, has it been indexed, which tools are missing) and
 ;; short walkthroughs of the common tasks, with a button for each step.
 ;;
-;; Neither contacts the remote to draw itself: they read the local
-;; cache, so they open instantly even when the build host is down.
+;; Neither contacts the remote: both read the local cache, so they open
+;; quickly even when the build host is down.
 
 ;;; Code:
 
 (require 'yocto-companion)
 (require 'yc-oops)
 (require 'yc-nav)
+(require 'yc-recipe)
+(require 'yc-image)
 (require 'transient)
 
 ;;;; State, read from the cache only
@@ -75,6 +77,10 @@
     (cond (frame (cons "stack frame" (plist-get frame :text)))
           (config (cons "config option" config))
           (compatible (cons "compatible string" compatible))
+          ((ignore-errors (yc-unit-at-point))
+           (cons "systemd unit" (yc-unit-at-point)))
+          ((and (derived-mode-p 'bb-mode) (yc-variable-at-point))
+           (cons "variable" (yc-variable-at-point)))
           ((and (derived-mode-p 'c-mode 'c-ts-mode) (thing-at-point 'symbol t))
            (cons "symbol" (thing-at-point 'symbol t))))))
 
@@ -153,23 +159,35 @@
    ("i" "Info" yc-project-info)
    ("r" "Refresh cache" yc-refresh)
    ("?" "Guide" yc-guide)]
-  [["Recipes"
-    ("F" "Visit a recipe" yc-recipe-visit)
-    ("E" "Its bbappends" yc-recipe-bbappends)
-    ("W" "Work directory in Dired" yc-recipe-workdir)
+  [["Recipe"
+    ("I" "Overview" yc-recipe-info)
+    ("V" "Variable" yc-recipe-var)
+    ("T" "Task" yc-recipe-task)
+    ("N" "Environment" yc-recipe-env)
+    ("X" "Why a task ran again" yc-bitbake-diffsigs)]
+   ["Image"
+    ("w" "File -> package, recipe" yc-whence)
+    ("M" "Package" yc-package-info)
+    ("u" "systemd unit" yc-unit)]
+   ["Layers"
+    ("G" "Search" yc-layers-grep)
+    ("Y" "Show" yc-layers-show)]]
+  [["Recipe files"
+    ("F" "Visit" yc-recipe-visit)
+    ("E" "bbappends" yc-recipe-bbappends)
+    ("W" "Work directory" yc-recipe-workdir)
     ("L" "Task log" yc-recipe-log)
     ("R" "Recipe of a module" yc-module-recipe)
     ("A" "bbappends of a module" yc-module-bbappends)
     ("l" "Compile log of a module" yc-module-compile-log)]
    ["Kernel"
-    ("S" "Browse source in Dired" yc-kernel-source-dired)
+    ("S" "Source" yc-kernel-source-dired)
     ("c" "Config: built value" yc-config-show)
     ("k" "Config: Kconfig entry" yc-config-kconfig)
     ("f" "Config: layer that sets it" yc-config-fragment)]
    ["Device tree"
-    ("t" "Decompile built .dtb" yc-dtb-decompile)
-    ("b" "Compatible -> driver" yc-compatible-driver)
-    ("B" "Driver -> nodes" yc-driver-nodes)]]
+    ("t" "Decompile .dtb" yc-dtb-decompile)
+    ("b" "Compatible -> driver" yc-compatible-driver)]]
   [["Symbols and modules"
     ("s" "Who exports symbol" yc-symbol-owner)
     ("." "Definition of export" yc-symbol-definition)
@@ -196,8 +214,8 @@
                    (yc-menu--describe "gdb list" "gdb" "gdb-multiarch"))
     :inapt-if (lambda () (yc-menu--missing "gdb" "gdb-multiarch")))]
   (interactive)
-  ;; Descriptions are computed in transient's own buffer, so note the
-  ;; project and the thing at point while still in the user's.
+  ;; Descriptions are computed in transient's own buffer, so record the
+  ;; project and the thing at point while still in the user's buffer.
   (setq yc-menu--project (yc-current-project t)
         yc-menu--at-point (yc-menu--at-point))
   (transient-setup 'yc-menu))
@@ -212,13 +230,13 @@
     (if key
         (key-description key)
       ;; Until its first use, a :bind-keymap key runs a stub that loads
-      ;; the package; bind-key's record of it is the only trace.
+      ;; the package.  Only bind-key's record shows which key that is.
       (let ((entry (cl-find-if
                     (lambda (b)
                       (let ((def (car-safe (cdr-safe b))))
                         (and (functionp def) (not (symbolp def))
-                             ;; Other people's lambdas: one that cannot
-                             ;; be printed is simply not ours.
+                             ;; Skip lambdas from other packages that
+                             ;; cannot be printed.
                              (ignore-errors
                                (string-search "yc-command-map"
                                               (prin1-to-string def))))))
@@ -227,7 +245,7 @@
 
 (defvar yc-menu--prefix 'unknown
   "The prefix key while a guide is drawn, or `unknown' to look it up.
-Finding it scans every keymap, too slow to do for each key shown.")
+Looking it up scans every keymap, which is too slow to do per key.")
 
 (defun yc-menu--key (key)
   "Describe how to reach KEY of the command map."
@@ -324,7 +342,36 @@ source lines.\n       Add CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=y in a \
     (insert "\n")))
 
 (defun yc-menu--insert-walkthroughs ()
-  (insert (propertize "Find your way around a build\n" 'face 'bold))
+  (insert (propertize "Track something down\n" 'face 'bold))
+  (insert "    Start from what you see on the target and work back to the \
+line that causes it.\n")
+  (yc-menu--step "u" 'yc-unit
+                 "A systemd unit: who ships it, whether and why it is \
+enabled, the drop-ins\n        that change it, the units that refer to it, \
+and where its recipe gets it from.")
+  (yc-menu--step "w" 'yc-whence
+                 "Any file of the image: the package and recipe behind it, \
+its bbappends, and\n        every line of them that mentions it.")
+  (yc-menu--step "M" 'yc-package-info
+                 "A package: the chain of dependencies that pulled it into \
+the image.")
+  (yc-menu--step "V" 'yc-recipe-var
+                 "A variable of a recipe: its value and every file:line that \
+set, appended to\n        or removed from it, in order.  Runs bitbake -e \
+once per recipe.")
+  (yc-menu--step "T" 'yc-recipe-task
+                 "A task: its definition and every :append and :prepend, \
+with the script that results.")
+  (yc-menu--step "I" 'yc-recipe-info
+                 "A recipe on one page: bbappends in order, classes, key \
+variables, sources, packages, logs.")
+  (yc-menu--step "G" 'yc-layers-grep
+                 "Search the recipes, classes and configuration of every \
+layer.")
+  (insert "    In a recipe file, M-. follows what is at point: a class, a \
+required file, a file:// entry,\n    a variable (to every place that sets \
+it), a task (to every piece of it).\n")
+  (insert "\n" (propertize "Find your way around a build\n" 'face 'bold))
   (yc-menu--step "F" 'yc-recipe-visit
                  "Open any recipe by name; E opens its bbappends.")
   (yc-menu--step "W" 'yc-recipe-workdir
@@ -341,7 +388,7 @@ executed.")
 .config.\n        k jumps to the Kconfig entry, f to the layer file that sets it.")
   (yc-menu--step "t" 'yc-dtb-decompile
                  "Decompile the built device tree.  RET on a compatible \
-string\n        there visits the driver; B lists the nodes a driver binds to.")
+string\n        there visits the driver.")
   (yc-menu--step "s" 'yc-symbol-owner
                  "Which module exports the symbol at point; . visits its \
 definition.")
@@ -419,8 +466,9 @@ keys shown in it, or\nbind `yc-command-map' to a key.\n\n"))
         (yc-menu--insert-walkthroughs)
         (insert (propertize "With Embark\n" 'face 'bold)
                 "    embark-act on a stack frame, a CONFIG_ name, a \
-compatible string or a module\n    name offers the matching actions; \
-embark-dwim does the obvious one.\n")
+compatible string, a module name,\n    a unit name, a bitbake variable or a \
+path of the image offers the matching actions;\n    embark-dwim does the \
+obvious one.  The same works on candidates in the minibuffer.\n")
         (goto-char (point-min)))
       (pop-to-buffer-same-window (current-buffer)))))
 

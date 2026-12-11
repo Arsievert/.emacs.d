@@ -3,7 +3,8 @@
 ;;; Commentary:
 
 ;; ERT tests for the parts that do not need a remote: the parsers, the
-;; debug-path rewriting and the frame matcher.  The fixtures were
+;; debug-path rewriting, the frame matcher, and the handling of a
+;; recipe's environment and an image's index.  The fixtures were
 ;; captured from a real build (raspberrypi0-2w-64, kernel 6.12, Yocto
 ;; "wrynose") and trimmed.
 ;;
@@ -17,6 +18,9 @@
 (require 'yc-oops)
 (require 'yc-nav)
 (require 'yc-menu)
+(require 'yc-recipe)
+(require 'yc-image)
+(require 'yc-bb)
 
 (defconst yc-test--dir
   (expand-file-name "fixtures/" (file-name-directory
@@ -389,7 +393,6 @@ alias of:N*T*Cbrcm,bcm2835-usb dwc2\nalias usb:v0525pA4A2d*dc*dsc*dp*ic*isc*ip*i
     (should (equal (yc-config-at-point) "CONFIG_USB_DWC2"))
     (search-forward "bcm2835")
     (should (equal (yc-compatible-at-point) "brcm,bcm2835-usb"))
-    (should (equal (yc-nav--buffer-compatibles) '("brcm,bcm2835-usb")))
     (search-forward "hello")
     (should-not (yc-compatible-at-point))))
 
@@ -670,6 +673,541 @@ ls: noise\n")))
           (search-forward "yc-oops-decode-region")
           (should (button-at (1- (point)))))
         (kill-buffer "*yc-guide*")))))
+
+;;;; Recipes as bitbake sees them
+
+(defconst yc-test--layers "/workdir/builds/bitbake-builds/rpi02w/layers")
+
+(defmacro yc-test--with-env (&rest body)
+  "Run BODY with `buffer' bound to the environment in the fixture."
+  (declare (indent 0))
+  `(with-temp-buffer
+     (insert (yc-recipe--env-clean
+              (concat "Loading cache...done.\nNOTE: noise\n"
+                      (yc-test--fixture "bitbake-e-recipe.txt"))
+              "openssh"))
+     (yc-recipe--env-index)
+     (let ((buffer (current-buffer)))
+       ,@body)))
+
+(ert-deftest yc-test-env-clean ()
+  ;; What bitbake prints before the environment is dropped.
+  (should (string-prefix-p "#\n# INCLUDE HISTORY:"
+                           (yc-recipe--env-clean
+                            "Loading cache...\n#\n# INCLUDE HISTORY:\n#\n" "x")))
+  ;; No environment: the error bitbake gave is what the user sees.
+  (let ((err (should-error
+              (yc-recipe--env-clean
+               "Parsing recipes...done.\nERROR: Nothing PROVIDES 'nope'\n\
+Summary: There was 1 ERROR message\n" "nope")
+              :type 'user-error)))
+    (should (string-match-p "Nothing PROVIDES 'nope'" (cadr err))))
+  (should-error (yc-recipe--env-clean "@@yc-error no bitbake environment\n" "x")
+                :type 'user-error))
+
+(ert-deftest yc-test-env-values ()
+  (yc-test--with-env
+    (should (equal (yc-recipe--get buffer "PN") "openssh"))
+    (should (equal (yc-recipe--get buffer "SYSTEMD_AUTO_ENABLE") "enable"))
+    ;; A name with an override in it is a variable of its own.
+    (should (equal (yc-recipe--get buffer "SYSTEMD_SERVICE:openssh-sshd")
+                   "sshd.socket "))
+    (should (string-prefix-p "https://ftp.openbsd.org/"
+                             (yc-recipe--get buffer "SRC_URI")))
+    (should-not (yc-recipe--get buffer "NO_SUCH_VARIABLE"))
+    (should (member "rpi" (yc-recipe--overrides buffer)))
+    (should (member "pn-openssh" (yc-recipe--overrides buffer)))))
+
+(ert-deftest yc-test-env-multi-line-value ()
+  "A value with newlines is written over several lines; quotes are escaped."
+  (with-temp-buffer
+    (insert "#\n# INCLUDE HISTORY:\n#\n# $A [1 operations]\n#   set /x.conf:1\n\
+#     \"one\"\nA=\"one \\\ntwo \\\"quoted\\\" \\\nthree\"\n#\n# $B\n#   set /x.conf:2\n\
+#     \"b\"\nB=\"b\"\n# $GONE [1 operations]\n#   set /x.conf:3\n#     \"None\"\n")
+    (yc-recipe--env-index)
+    (should (equal (yc-recipe--get (current-buffer) "A")
+                   "one\ntwo \"quoted\"\nthree"))
+    (should (equal (yc-recipe--get (current-buffer) "B") "b"))
+    ;; A history with no assignment after it: the variable ended up unset.
+    (should-not (yc-recipe--get (current-buffer) "GONE"))
+    (should (yc-recipe--history (current-buffer) "GONE"))))
+
+(ert-deftest yc-test-env-history ()
+  (yc-test--with-env
+    (let* ((history (yc-recipe--history buffer "SRC_URI"))
+           (ops (plist-get history :ops))
+           (recipe (cl-find-if (lambda (o)
+                                 (and (string-suffix-p "openssh_10.3p1.bb"
+                                                       (plist-get o :file))
+                                      (null (plist-get o :flag))))
+                               ops)))
+      (should (= (length ops) 5))
+      (should (equal (plist-get (car ops) :op) "append"))
+      (should (equal (plist-get (car ops) :flag) "vardepsexclude"))
+      (should (= (plist-get (car ops) :line) 734))
+      (should (equal (plist-get recipe :op) "set"))
+      (should (= (plist-get recipe :line) 27))
+      ;; Quotes around the values are bitbake's, not part of them.
+      (should (string-prefix-p "https://" (plist-get recipe :value)))
+      (should (string-match-p "\\${PV}" (plist-get history :pre))))
+    (let ((ops (plist-get (yc-recipe--history buffer "DEFAULT_TEST_SUITES")
+                          :ops)))
+      (should (equal (mapcar (lambda (o) (plist-get o :op)) ops)
+                     '(":remove[rpi]" ":append[rpi]" ":append[rpi]"
+                       ":remove[rpi]" "override[pn-meta-oe-ptest-image]:set")))
+      (should (equal (plist-get (car ops) :value) "parselogs")))
+    ;; bitbake's own bookkeeping has a function name after the location.
+    (let ((rename (car (last (plist-get
+                              (yc-recipe--history
+                               buffer "SYSTEMD_SERVICE:openssh-sshd")
+                              :ops)))))
+      (should (string-prefix-p "rename from" (plist-get rename :op)))
+      (should (equal (plist-get rename :file) "data.py"))
+      (should (equal (plist-get rename :func) "expandKeys")))
+    (should-not (yc-recipe--history buffer "NO_SUCH_VARIABLE"))))
+
+(ert-deftest yc-test-override-note ()
+  (let ((overrides '("linux" "rpi" "pn-openssh"))
+        (packages '("openssh" "openssh-sshd")))
+    (should-not (yc-recipe--override-note "rpi" overrides packages))
+    (should (equal (yc-recipe--override-note "openssh-sshd" overrides packages)
+                   "package-specific"))
+    (should (string-prefix-p "NOT ACTIVE"
+                             (yc-recipe--override-note "pn-meta-oe-ptest-image"
+                                                       overrides packages)))))
+
+(ert-deftest yc-test-env-functions ()
+  (yc-test--with-env
+    (should (equal (mapcar #'car (yc-recipe--functions buffer))
+                   '("check_git_config" "do_package_qa_setscene")))
+    (let ((shell (yc-recipe--function-body buffer "check_git_config"))
+          (python (yc-recipe--function-body buffer "do_package_qa_setscene")))
+      (should (string-prefix-p "check_git_config() {" (car shell)))
+      (should (string-suffix-p "}" (car shell)))
+      (should-not (nth 1 shell))
+      (should (equal (nth 2 shell)
+                     (cons (concat yc-test--layers "/openembedded-core/meta/\
+classes-global/utils.bbclass")
+                           362)))
+      (should (nth 1 python))
+      (should-not (nth 2 python)))
+    (should-not (yc-recipe--function-body buffer "do_nothing"))))
+
+(ert-deftest yc-test-config-files ()
+  "The include history tells configuration from the recipe's own files."
+  (yc-test--with-env
+    (let ((config (yc-recipe--config-files buffer)))
+      (should (gethash (concat yc-test--layers
+                               "/openembedded-core/meta/conf/layer.conf")
+                       config))
+      (should (gethash (concat yc-test--layers "/openembedded-core/meta/\
+classes-global/sanity.bbclass")
+                       config))
+      (should-not (gethash (concat yc-test--layers "/openembedded-core/meta/\
+classes-recipe/systemd.bbclass")
+                           config)))))
+
+(ert-deftest yc-test-task-regexp ()
+  (let ((regexp (yc-recipe--task-regexp "do_install"))
+        (case-fold-search nil))
+    ;; grep -E and Emacs disagree on escaping; translate the few
+    ;; constructs the regexp uses.
+    (setq regexp (replace-regexp-in-string
+                  "\\\\\\([()\\[]\\)\\|\\([()|]\\)"
+                  (lambda (m) (if (match-beginning 1)
+                                  (if (equal (match-string 1 m) "[") "\\["
+                                    (match-string 1 m))
+                                (concat "\\" m)))
+                  regexp t t))
+    (dolist (line '("do_install() {" "do_install () {"
+                    "do_install:append() {" "do_install:append:rpi () {"
+                    "fakeroot do_install:prepend() {" "python do_install() {"
+                    "autotools_do_install() {" "do_install[dirs] = \"${B}\""
+                    "addtask install after do_compile"
+                    "addtask do_install after do_compile"
+                    "deltask do_install"
+                    "EXPORT_FUNCTIONS do_configure do_compile do_install"))
+      (should (string-match-p regexp line)))
+    (dolist (line '("do_install_ptest() {" "  do_install() {"
+                    "addtask install_ptest" "# do_install() {"
+                    "do_installer() {"))
+      (should-not (string-match-p regexp line)))))
+
+(ert-deftest yc-test-piece ()
+  (should (equal (yc-recipe--piece "do_install() {" "do_install")
+                 '("definition")))
+  (should (equal (yc-recipe--piece "do_install:append() {" "do_install")
+                 '("append")))
+  (should (equal (yc-recipe--piece "do_install:append:rpi () {" "do_install")
+                 '("append" "rpi")))
+  (should (equal (yc-recipe--piece "do_install:class-native() {" "do_install")
+                 '("override" "class-native")))
+  (should (equal (yc-recipe--piece "fakeroot python do_install:prepend() {"
+                                   "do_install")
+                 '("prepend")))
+  (should (equal (yc-recipe--piece "autotools_do_install() {" "do_install")
+                 '("autotools class")))
+  (should (equal (yc-recipe--piece "do_install[dirs] = \"${B}\"" "do_install")
+                 '("flag [dirs]")))
+  (should (equal (yc-recipe--piece "addtask install after do_compile"
+                                   "do_install")
+                 '("addtask")))
+  (should (equal (yc-recipe--piece "EXPORT_FUNCTIONS do_compile do_install"
+                                   "do_install")
+                 '("export"))))
+
+(ert-deftest yc-test-src-uri ()
+  (should (equal (yc-recipe--src-uri
+                  "https://example.org/a-1.0.tar.gz  file://sshd_config \n\
+ file://fix.patch;apply=no git://example.org/r.git;branch=main")
+                 '(("https://example.org/a-1.0.tar.gz" nil)
+                   ("file://sshd_config" "sshd_config")
+                   ("file://fix.patch;apply=no" "fix.patch")
+                   ("git://example.org/r.git;branch=main" nil))))
+  (should-not (yc-recipe--src-uri nil)))
+
+(ert-deftest yc-test-parse-sources ()
+  ;; The first copy along FILESPATH is the one unpacked; the rest it shadows.
+  (should (equal (yc-recipe--parse-sources
+                  "sshd_config\t/l/meta-mine/files/sshd_config\n\
+sshd_config\t/l/core/openssh/sshd_config\ninit\t/l/core/openssh/init\n\
+sshd_config\t/l/core/openssh/sshd_config\n")
+                 '(("sshd_config" "/l/meta-mine/files/sshd_config"
+                    "/l/core/openssh/sshd_config")
+                   ("init" "/l/core/openssh/init")))))
+
+(ert-deftest yc-test-scripts-keep-lines-short ()
+  "No line of a generated script may outgrow a terminal's input buffer."
+  (let* ((files (cl-loop for i below 900
+                         collect (format "%s/meta-%d/recipes/some/file-%d.bb"
+                                         yc-test--layers i i)))
+         (longest (lambda (script)
+                    (apply #'max (mapcar #'length (split-string script "\n"))))))
+    (should (< (funcall longest (yc--q-lines files)) 200))
+    (should (< (funcall longest
+                        (yc-recipe--sources-script
+                         '("a" "b") (string-join files ":")))
+               200))))
+
+(ert-deftest yc-test-variable-at-point ()
+  (with-temp-buffer
+    (insert "SRC_URI:append = \" file://x ${WORKDIR}/y\"\ndo_install() {\n")
+    (goto-char 3)
+    (should (equal (yc-variable-at-point) "SRC_URI"))
+    (search-forward "${WOR")
+    (should (equal (yc-variable-at-point) "WORKDIR"))
+    ;; Lower case is a task, a shell word or an override, not a variable.
+    (search-forward "do_inst")
+    (should-not (yc-variable-at-point))))
+
+;;;; Layers
+
+(ert-deftest yc-test-parse-layers ()
+  (let ((layers (yc--parse-layers
+                 (yc-test--fixture "show-layers.txt")
+                 (concat yc-test--layers "/meta-ssh-hardening \
+/workdir/meta-ssh-hardening\n"
+                         yc-test--layers "/meta-raspberrypi "
+                         yc-test--layers "/meta-raspberrypi\n"))))
+    (should (= (length layers) 4))
+    (should (equal (car layers)
+                   (list "core"
+                         (concat yc-test--layers "/openembedded-core/meta")
+                         5 nil)))
+    ;; A layer that is a symlink is known by its real path too.
+    (should (equal (nth 3 (assoc "meta-ssh-hardening" layers))
+                   "/workdir/meta-ssh-hardening"))
+    (should-not (nth 3 (assoc "raspberrypi" layers)))))
+
+(ert-deftest yc-test-parse-overlayed ()
+  (should (equal (yc--parse-overlayed
+                  "Loading cache...done.\n=== Overlayed recipes ===\n\
+update-bundle:\n  meta-rauc-update     1.0\n  meta-rauc-raspberrypi 1.0\n")
+                 '(("update-bundle" ("meta-rauc-update" "1.0")
+                    ("meta-rauc-raspberrypi" "1.0")))))
+  (should-not (yc--parse-overlayed "=== Overlayed recipes ===\n")))
+
+(ert-deftest yc-test-layer-of ()
+  (yc-test--with-project
+    (yc--cache-put "t" 'layers
+                   (yc--parse-layers
+                    (yc-test--fixture "show-layers.txt")
+                    (concat yc-test--layers "/meta-ssh-hardening \
+/workdir/meta-ssh-hardening\n")))
+    (let ((via-link (concat yc-test--layers "/meta-ssh-hardening/recipes-\
+connectivity/openssh/openssh_%.bbappend"))
+          (real "/workdir/meta-ssh-hardening/recipes-connectivity/openssh/\
+openssh_%.bbappend"))
+      (should (equal (car (yc-layer-of "t" via-link)) "meta-ssh-hardening"))
+      (should (equal (car (yc-layer-of "t" real)) "meta-ssh-hardening"))
+      (should (equal (yc-short-path "t" via-link)
+                     "recipes-connectivity/openssh/openssh_%.bbappend"))
+      (should (equal (yc-short-path "t" real)
+                     "recipes-connectivity/openssh/openssh_%.bbappend"))
+      (should-not (yc-layer-of "t" "/somewhere/else/x.bb"))
+      ;; A buffer in a layer belongs to the project, also by the real path.
+      (let ((default-directory "/workdir/meta-ssh-hardening/recipes-x/"))
+        (should (equal (yc--buffer-project) "t")))
+      (let ((default-directory "/home/me/notes/"))
+        (should-not (yc--buffer-project))))))
+
+(ert-deftest yc-test-context-recipe-names ()
+  (cl-flet ((in (file) (let ((buffer-file-name file)) (yc-nav--context-recipe))))
+    (should (equal (in "/l/meta/recipes-core/busybox/busybox_1.37.0.bb")
+                   "busybox"))
+    (should (equal (in "/l/meta-x/recipes/openssh/openssh_%.bbappend")
+                   "openssh"))
+    (should (equal (in "/l/meta-x/recipes/datum-hostname/datum-hostname.bb")
+                   "datum-hostname"))
+    (should (equal (in "/b/tmp/work/all-oe-linux/datum-hostname/1.0/temp/\
+log.do_install")
+                   "datum-hostname"))))
+
+;;;; Images
+
+(defun yc-test--image-index ()
+  (append '(:image "datum-image" :workdir "/b/tmp/work/m/datum-image/1.0")
+          (yc-image--parse (yc-test--fixture "image-index.txt"))))
+
+(defmacro yc-test--with-image (&rest body)
+  "Run BODY with `index' and `tables' bound to the image in the fixture."
+  (declare (indent 0))
+  `(yc-test--with-project
+     (let* ((index (yc-test--image-index))
+            (tables (yc-image--tables "t" index)))
+       (ignore tables)
+       ,@body)))
+
+(ert-deftest yc-test-image-list ()
+  (should (equal (yc-image--parse-list
+                  "/b/tmp/work/mach-oe-linux/datum-image/1.0/rootfs\n\
+/b/tmp/work/mach-oe-linux/core-image-minimal/1.0/rootfs/\n")
+                 '(("datum-image" . "/b/tmp/work/mach-oe-linux/datum-image/1.0")
+                   ("core-image-minimal"
+                    . "/b/tmp/work/mach-oe-linux/core-image-minimal/1.0")))))
+
+(ert-deftest yc-test-image-parse ()
+  (let* ((index (yc-test--image-index))
+         (get (lambda (name) (cdr (assoc name (plist-get index :packages)))))
+         (hostname (funcall get "datum-hostname"))
+         (libc (funcall get "libc6")))
+    (should (= (length (plist-get index :packages)) 9))
+    (should (equal (plist-get index :roots)
+                   '("packagegroup-core-boot" "packagegroup-datum-base"
+                     "run-postinsts")))
+    (should (equal (plist-get hostname :pn) "datum-hostname"))
+    (should (equal (plist-get hostname :version) "1.0-r0"))
+    (should (equal (plist-get hostname :rdepends)
+                   '("device-identity-persist" "openssl-bin")))
+    (should (member "/usr/lib/systemd/system/datum-hostname.service"
+                    (plist-get hostname :files)))
+    ;; The script is stored on one line with its newlines escaped.
+    (should (string-prefix-p "#!/bin/sh\nset -e\n"
+                             (plist-get hostname :postinst)))
+    (should (string-match-p "OPTS=\"--root=\\$D\""
+                            (plist-get hostname :postinst)))
+    ;; glibc is installed under the name libc6.
+    (should (equal (plist-get libc :pn) "glibc"))
+    (should (equal (plist-get libc :pkg) "glibc"))
+    ;; Version constraints are not part of a name.
+    (should (equal (plist-get libc :rprovides)
+                   '("eglibc" "rtld(GNU_HASH)" "glibc")))
+    ;; Paths are absolute; a symlink carries its target.
+    (should (equal (assoc "/etc/issue" (plist-get index :rootfs))
+                   '("/etc/issue" . "/run/issue")))
+    (should (equal (assoc "/usr/sbin/datum-hostname" (plist-get index :rootfs))
+                   '("/usr/sbin/datum-hostname")))
+    ;; Cut-off output is not an index.
+    (should-not (yc-image--parse "@@yc-section manifest\na b c\n"))))
+
+(ert-deftest yc-test-image-names ()
+  (should (equal (yc-image--names "openssl-conf glibc (>= 2.43+git0) libssl (>= 3)")
+                 '("openssl-conf" "glibc" "libssl")))
+  (should-not (yc-image--names "   ")))
+
+(ert-deftest yc-test-image-tables ()
+  (yc-test--with-image
+    (let ((owner (plist-get tables :owner))
+          (resolve (plist-get tables :resolve)))
+      (should (equal (gethash "/usr/sbin/datum-hostname" owner)
+                     "datum-hostname"))
+      (should-not (gethash "/etc/systemd/system/sysinit.target.wants/\
+datum-hostname.service"
+                           owner))
+      ;; A dependency on glibc, or on something glibc provides, is on libc6.
+      (should (equal (gethash "glibc" resolve) "libc6"))
+      (should (equal (gethash "eglibc" resolve) "libc6"))
+      (should (equal (gethash "libc6" resolve) "libc6"))
+      (should-not (gethash "not-installed" resolve))
+      (should (equal (gethash "datum-hostname" (plist-get tables :needed-by))
+                     '(("packagegroup-datum-base" . depends))))
+      (should (assoc "busybox" (gethash "libc6"
+                                        (plist-get tables :needed-by)))))))
+
+(ert-deftest yc-test-image-chains ()
+  (yc-test--with-image
+    (should (equal (yc-image--chains index tables "datum-hostname")
+                   '((("packagegroup-datum-base" . root)
+                      ("datum-hostname" . depends)))))
+    ;; Through a renamed package, by the shortest way from each root.
+    (should (equal (yc-image--chains index tables "libc6")
+                   '((("packagegroup-core-boot" . root)
+                      ("busybox" . depends)
+                      ("libc6" . depends))
+                     (("packagegroup-datum-base" . root)
+                      ("datum-hostname" . depends)
+                      ("openssl-bin" . depends)
+                      ("libc6" . depends)))))
+    ;; Something the image asks for directly.
+    (should (equal (yc-image--chains index tables "packagegroup-core-boot")
+                   '((("packagegroup-core-boot" . root)))))
+    ;; Installed, but nothing recorded leads to it.
+    (should-not (yc-image--chains index tables "wpa-supplicant"))))
+
+(ert-deftest yc-test-image-join ()
+  (should (equal (yc-image--join "/etc/systemd/system/" "../../../usr/lib/x")
+                 "/usr/lib/x"))
+  (should (equal (yc-image--join "/etc/" "./issue") "/etc/issue")))
+
+(ert-deftest yc-test-unit-list ()
+  (let ((units (yc-unit--list (yc-test--image-index))))
+    (should (member "datum-hostname.service" units))
+    (should (member "wpa_supplicant@.service" units))
+    ;; An alias is a unit name too; a drop-in and a preset are not.
+    (should (member "dbus-fi.w1.wpa_supplicant1.service" units))
+    (should-not (member "10-data-conf.conf" units))
+    (should-not (member "98-datum-hostname.preset" units))))
+
+(ert-deftest yc-test-unit-state ()
+  (let* ((index (yc-test--image-index))
+         (hostname (yc-unit--state index "datum-hostname.service"))
+         (instance (yc-unit--state index "wpa_supplicant@wlan0.service"))
+         (plain (yc-unit--state index "wpa_supplicant.service"))
+         (masked (yc-unit--state index "systemd-time-wait-sync.service")))
+    (should (equal (plist-get hostname :files)
+                   '(("/usr/lib/systemd/system/datum-hostname.service"))))
+    (should (equal (plist-get hostname :wanted)
+                   '(("/etc/systemd/system/sysinit.target.wants/\
+datum-hostname.service"
+                      "wants" "sysinit.target"))))
+    (should-not (plist-get hostname :masked))
+    (should (equal (yc-unit--summary index "datum-hostname.service")
+                   "enabled: sysinit.target"))
+    ;; An instance is defined by its template and extended by drop-ins.
+    (should (equal (plist-get instance :template) "wpa_supplicant@.service"))
+    (should (equal (plist-get instance :files)
+                   '(("/usr/lib/systemd/system/wpa_supplicant@.service"))))
+    (should (equal (plist-get instance :dropins)
+                   '("/etc/systemd/system/wpa_supplicant@wlan0.service.d/\
+10-data-conf.conf")))
+    (should (equal (nth 2 (car (plist-get instance :wanted)))
+                   "multi-user.target"))
+    ;; The instance's drop-in and symlink are not the plain unit's.
+    (should-not (plist-get plain :dropins))
+    (should (= (length (plist-get plain :wanted)) 1))
+    (should (equal (plist-get plain :aliases)
+                   '("/etc/systemd/system/dbus-fi.w1.wpa_supplicant1.service")))
+    ;; A link to /dev/null hides the real unit.
+    (should (equal (plist-get masked :masked)
+                   "/etc/systemd/system/systemd-time-wait-sync.service"))
+    (should (equal (plist-get masked :files)
+                   '(("/usr/lib/systemd/system/systemd-time-wait-sync.service"))))
+    (should (equal (yc-unit--summary index "systemd-time-wait-sync.service")
+                   "masked"))))
+
+(ert-deftest yc-test-unit-at-point ()
+  (with-temp-buffer
+    (insert "After=datum-hostname.service sshd@.service\nExecStart=/usr/sbin/x\n")
+    (goto-char 10)
+    (should (equal (yc-unit-at-point) "datum-hostname.service"))
+    (search-forward "sshd")
+    (should (equal (yc-unit-at-point) "sshd@.service"))
+    (search-forward "/usr")
+    (should-not (yc-unit-at-point))))
+
+(ert-deftest yc-test-unit-texts ()
+  (should (equal (yc-unit--texts "@@yc-file /a.service\n[Unit]\nX=1\n\n\
+@@yc-file /a.service.d/b.conf\n[Service]\n\n")
+                 '(("/a.service" . "[Unit]\nX=1")
+                   ("/a.service.d/b.conf" . "[Service]")))))
+
+(ert-deftest yc-test-package-view-renders ()
+  "The package view draws from the index alone."
+  (yc-test--with-image
+    (yc--cache-put "t" 'current-image "datum-image")
+    (yc--cache-put "t" (yc-image--kind "datum-image") index)
+    (puthash '("/tmp/yc-test-root/" . images)
+             '(("datum-image" . "/b/tmp/work/m/datum-image/1.0"))
+             yc--memory)
+    (let ((yc--registry '(:projects nil)))
+      (save-window-excursion
+        (yc-package-info "glibc")
+        (with-current-buffer "*yc-package*"
+          (should (derived-mode-p 'yc-view-mode))
+          (should (equal yc-view-recipe "glibc"))
+          (let ((text (buffer-string)))
+            (should (string-match-p "^libc6 2\\.43" text))
+            (should (string-match-p "packaged as glibc" text))
+            (should (string-match-p
+                     "packagegroup-core-boot -> busybox -> libc6" text))
+            (should (string-match-p "^Needed directly by" text)))
+          ;; Names are buttons.
+          (goto-char (point-min))
+          (search-forward "packagegroup-core-boot")
+          (should (button-at (1- (point)))))
+        (kill-buffer "*yc-package*"))
+      (should (yc-image-installed-p "t" "glibc"))
+      (should-not (yc-image-installed-p "t" "strace")))))
+
+;;;; Recipe files
+
+(ert-deftest yc-test-bb-thing-at-point ()
+  (with-temp-buffer
+    (insert "inherit systemd update-rc.d\n"
+            "require recipes-kernel/linux/linux-${PV}.inc\n"
+            "SRC_URI += \"file://sshd_config;subdir=x \\\n"
+            "            file://0001-fix.patch\"\n"
+            "RDEPENDS:${PN} = \"openssl-bin\"\n"
+            "do_install:append() {\n"
+            "    install -m 0644 ${UNPACKDIR}/a ${D}/b\n"
+            "}\n")
+    (set-syntax-table (let ((table (make-syntax-table)))
+                        (modify-syntax-entry ?_ "_" table)
+                        (modify-syntax-entry ?- "_" table)
+                        (modify-syntax-entry ?. "_" table)
+                        table))
+    (cl-flet ((at (string &optional offset)
+                (goto-char (point-min))
+                (search-forward string)
+                (goto-char (+ (match-beginning 0) (or offset 0)))
+                (yc-bb--thing-at-point)))
+      (should (equal (at "systemd" 2) '(class . "systemd")))
+      (should (equal (at "update-rc.d" 3) '(class . "update-rc.d")))
+      ;; Anywhere on a require line means the file it names.
+      (should (equal (at "require" 1)
+                     '(file . "recipes-kernel/linux/linux-${PV}.inc")))
+      (should (equal (at "linux-${PV}" 8)
+                     '(file . "recipes-kernel/linux/linux-${PV}.inc")))
+      (should (equal (at "file://sshd_config" 9) '(source . "sshd_config")))
+      (should (equal (at "0001-fix" 2) '(source . "0001-fix.patch")))
+      (should (equal (at "SRC_URI" 1) '(variable . "SRC_URI")))
+      (should (equal (at "RDEPENDS" 1) '(variable . "RDEPENDS")))
+      (should (equal (at "${PN}" 2) '(variable . "PN")))
+      (should (equal (at "openssl-bin" 2) '(name . "openssl-bin")))
+      (should (equal (at "do_install" 2) '(task . "do_install")))
+      (should (equal (at "UNPACKDIR" 2) '(variable . "UNPACKDIR"))))))
+
+(ert-deftest yc-test-bb-classify ()
+  (should (equal (yc-bb--classify "SRC_URI") '(variable . "SRC_URI")))
+  (should (equal (yc-bb--classify "do_compile") '(task . "do_compile")))
+  (should (equal (yc-bb--classify "busybox") '(name . "busybox")))
+  ;; What was found at point says what it is.
+  (should (equal (yc-bb--classify (propertize "systemd" 'yc-kind 'class))
+                 '(class . "systemd"))))
+
+(ert-deftest yc-test-bb-glob ()
+  (should (equal (yc-bb--glob "/l/meta/linux-${PV}.inc") "/l/meta/linux-*.inc"))
+  (should (equal (yc-bb--glob "/l/my layer/x.inc") "/l/my\\ layer/x.inc")))
 
 (provide 'yc-test)
 ;;; yc-test.el ends here

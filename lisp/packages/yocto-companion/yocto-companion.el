@@ -23,26 +23,30 @@
 
 ;;; Commentary:
 
-;; A companion for working in a Yocto build tree from Emacs, when that
-;; tree lives on the far side of TRAMP (ssh, podman, docker, or a
-;; multi-hop of those).  Nothing but Emacs is needed locally: bitbake,
-;; the cross binutils, dtc and friends all run on the remote.
+;; Tools for working in a Yocto build tree over TRAMP (ssh, podman,
+;; docker, or several hops).  Only Emacs runs locally; bitbake, the
+;; cross binutils and dtc run on the remote.
 ;;
-;; It learns where things are from bitbake once, caches that locally,
-;; and uses it to move between the pieces of a build: recipes and
+;; It asks bitbake once where things are, caches the answer locally,
+;; and uses it to jump between related parts of a build: recipes and
 ;; bbappends, task logs, kernel config and the fragments that set it,
-;; device trees and the drivers that bind to them, modules and their
-;; symbols, and from machine code or a stack trace back to source.
+;; device trees and their drivers, modules and their symbols, and
+;; machine code or a stack trace and its source.
 ;;
-;; This file is the core: the project registry, discovery of the build's
-;; layout and toolchain, the local index cache, and the process helpers
-;; the other files build on.
+;; This file holds the core: the project registry, discovery of the
+;; build's layout and toolchain, the local index cache, and the process
+;; helpers used by the other files.
 ;;
 ;;   yc-nav.el      recipes, kernel config, symbols, device tree
+;;   yc-recipe.el   a recipe as bitbake sees it: variable history,
+;;                  task pieces, sources, overview; task signatures
+;;   yc-image.el    the built image: which package ships a file, why a
+;;                  package is installed, systemd units
+;;   yc-bb.el       `yc-bb-mode': xref and eldoc in recipe files
 ;;   yc-disasm.el   disassembly and source <-> asm
 ;;   yc-oops.el     stack trace decoding
 ;;   yc-clangd.el   compile_commands.json and eglot
-;;   yc-menu.el     `yc-menu', a transient menu of everything, and
+;;   yc-menu.el     `yc-menu', a transient menu of every command, and
 ;;                  `yc-guide', a setup checklist and walkthrough
 ;;   yc-embark.el   embark targets and actions (loaded if embark is)
 ;;
@@ -54,8 +58,8 @@
 ;;
 ;; Declare projects in `yc-projects' or add them with `yc-project-add'.
 ;; Bind `yc-command-map' to a prefix key; nothing is bound globally.
-;; `M-x yc-menu' is the place to start: it shows every command, and
-;; `M-x yc-guide' explains what to do first.
+;; Start with `M-x yc-menu', which shows every command.  `M-x yc-guide'
+;; covers setup.
 
 ;;; Code:
 
@@ -63,7 +67,7 @@
 (require 'subr-x)
 
 (defgroup yocto-companion nil
-  "Work in a Yocto build tree that lives behind TRAMP."
+  "Work in a Yocto build tree over TRAMP."
   :group 'tools
   :prefix "yc-")
 
@@ -109,10 +113,6 @@ found next to a layer listed in conf/bblayers.conf."
   "Recipe passed to `bitbake -e' to discover the kernel locations."
   :type 'string)
 
-(defcustom yc-container-start-prompt t
-  "Whether to offer to start a stopped podman/docker container."
-  :type 'boolean)
-
 (defface yc-highlight '((t :inherit highlight))
   "Face for the instructions or frame a command points at.")
 
@@ -131,8 +131,8 @@ found next to a layer listed in conf/bblayers.conf."
 
 (defun yc--read-file (file &optional default)
   "Return the Lisp object stored in FILE.
-Return DEFAULT if FILE is missing or does not hold a whole object, as
-after a write that was cut short."
+Return DEFAULT if FILE is missing or incomplete, for example after an
+interrupted write."
   (if (not (file-readable-p file))
       default
     (with-temp-buffer
@@ -143,7 +143,7 @@ after a write that was cut short."
 
 (defun yc--write-file (file object)
   "Write OBJECT readably to FILE.
-The file is replaced in one step, so a crash cannot leave half of it."
+The file is replaced atomically, so a crash cannot leave it half written."
   (make-directory (file-name-directory file) t)
   (let ((coding-system-for-write 'utf-8)
         (print-length nil)
@@ -182,13 +182,28 @@ The file is replaced in one step, so a crash cannot leave half of it."
     (file-name-as-directory root)))
 
 (defun yc--buffer-project ()
-  "Project whose root contains the current buffer, if any."
-  (let ((dir (expand-file-name default-directory)))
-    (car (cl-find-if (lambda (p)
-                       (let ((root (plist-get (cdr p) :root)))
-                         (and root (string-prefix-p
-                                    (file-name-as-directory root) dir))))
-                     (yc--projects)))))
+  "Project the current buffer belongs to, if any.
+That is the project whose build directory contains the buffer's file,
+or else one whose layers do.  Layers are read from the cache, so this
+never contacts the remote."
+  (let ((dir (expand-file-name default-directory))
+        (all (yc--projects)))
+    (car (or (cl-find-if (lambda (p)
+                           (let ((root (plist-get (cdr p) :root)))
+                             (and root (string-prefix-p
+                                        (file-name-as-directory root) dir))))
+                         all)
+             (cl-find-if
+              (lambda (p)
+                (and (plist-get (cdr p) :root)
+                     (equal (file-remote-p dir)
+                            (file-remote-p (plist-get (cdr p) :root)))
+                     (let ((local (file-local-name dir)))
+                       (cl-some (lambda (layer)
+                                  (string-prefix-p
+                                   (file-name-as-directory layer) local))
+                                (yc--cached-layer-dirs (car p))))))
+              all)))))
 
 (defun yc-current-project (&optional no-prompt)
   "Return the current project's name, asking if there is no obvious one.
@@ -316,16 +331,8 @@ becomes the current one."
       (unless (executable-find (car container))
         (user-error "Cannot find `%s' locally" (car container)))
       (unless (yc--container-running-p container)
-        (if (and yc-container-start-prompt
-                 (not noninteractive)
-                 (y-or-n-p (format "Container %s is not running.  Start it? "
-                                   (cdr container))))
-            (let ((default-directory temporary-file-directory))
-              (unless (eql 0 (process-file (car container) nil nil nil
-                                           "start" (cdr container)))
-                (user-error "Could not start container %s" (cdr container))))
-          (user-error "Container %s is not running (%s start %s)"
-                      (cdr container) (car container) (cdr container))))
+        (user-error "Cannot reach %s: container %s is not running"
+                    (file-remote-p root) (cdr container)))
       (puthash root (float-time) yc--reachable))))
 
 (defun yc--ssh-sharing-warning (project)
@@ -350,6 +357,12 @@ for a new login.  Set ControlMaster/ControlPath/ControlPersist for it in \
 ;;;; Running things on the remote
 
 (defun yc--q (string) (shell-quote-argument string))
+
+(defun yc--q-lines (strings)
+  "Quote STRINGS for the shell, one per line of a continued command.
+TRAMP sends commands through a terminal, which stalls on lines longer
+than a few thousand characters.  A list of paths can be that long."
+  (mapconcat #'yc--q strings " \\\n"))
 
 (defun yc--call (project script)
   "Run shell SCRIPT in PROJECT's root.  Return (EXIT-CODE . OUTPUT)."
@@ -416,9 +429,9 @@ CALLBACK is called with the exit code and the output."
 
 (defun yc--cache-get (project kind &optional default)
   "Return index KIND for PROJECT from memory or disk.
-Return DEFAULT if it was never stored, or its file is damaged.  An index
-can legitimately be empty (a kernel without modules), so callers that
-build a missing index pass a DEFAULT they can tell apart from nil."
+Return DEFAULT if it was never stored or its file is damaged.  An index
+can be empty (a kernel without modules), so callers that build a missing
+index pass a DEFAULT other than nil."
   (let* ((key (cons (yc-project-root project) kind))
          (hit (gethash key yc--memory 'yc--none)))
     (if (not (eq hit 'yc--none))
@@ -449,6 +462,12 @@ so that the next session builds it again."
     (maphash (lambda (key _)
                (when (equal (car-safe key) root) (remhash key yc--memory)))
              yc--memory)))
+
+(defun yc--cache-drop (project kind)
+  "Forget index KIND of PROJECT, in memory and on disk."
+  (remhash (cons (yc-project-root project) kind) yc--memory)
+  (let ((file (yc--cache-file project kind)))
+    (when (file-exists-p file) (delete-file file))))
 
 ;;;; Discovery
 
@@ -610,7 +629,8 @@ kernel been built?  Output:\n%s"
           (t data))))
 
 (defun yc-var (project name)
-  "Value of variable NAME for PROJECT: an override, else what was found."
+  "Value of variable NAME for PROJECT.
+An override from :vars wins over what discovery found."
   (or (cdr (assoc name (yc--prop project :vars)))
       (cdr (assoc name (plist-get (yc--discovery project) :vars)))))
 
@@ -778,9 +798,8 @@ Options that are explicitly \"is not set\" get the value \"n\"."
 (defun yc--index-ingest (project output)
   (let* ((sections (yc--sections output))
          (config (yc--parse-config (cdr (assoc "config" sections))))
-         ;; No .config means the kernel is not built (yet), so empty
-         ;; indexes prove nothing.  Do not save them: an index on disk
-         ;; is trusted, empty or not.
+         ;; No .config means the kernel is not built yet.  Do not save
+         ;; the empty indexes: a saved index is trusted even when empty.
          (unbuilt (null config)))
     (unless (assoc "end" sections)
       (error "yocto-companion: indexing %s failed: %s" project
@@ -944,8 +963,8 @@ EOF
             (when (string-prefix-p (concat (car m) "/") path)
               (push (concat (cdr m) (substring path (length (car m)))) result)))
           (push path result)
-          ;; objdump --prefix is applied to every path it prints, also
-          ;; to ones that belong under a different rewrite.  Undo that.
+          ;; objdump --prefix is added to every path, including paths
+          ;; that belong to a different rewrite.  Undo that.
           (dolist (m maps)
             (when (string-prefix-p (concat (cdr m) "/") path)
               (let ((rest (substring path (length (cdr m)))))
@@ -1004,6 +1023,18 @@ MODULE is the module index entry the path came from, if any."
 Run this after a rebuild."
   (interactive (list (yc-current-project)))
   (yc--forget project)
+  ;; Recipe environments and the image index are fetched again on
+  ;; next use.
+  (let ((dir (yc--cache-dir project)))
+    (when (file-directory-p (expand-file-name "env" dir))
+      (delete-directory (expand-file-name "env" dir) t))
+    (dolist (file (and (file-directory-p dir)
+                       (directory-files dir t "\\`image-.*\\.eld\\'")))
+      (delete-file file)))
+  (dolist (buffer (buffer-list))
+    (when (and (string-prefix-p " *yc-env " (buffer-name buffer))
+               (equal (buffer-local-value 'yc-view-project buffer) project))
+      (kill-buffer buffer)))
   (message "yocto-companion: refreshing %s in the background..." project)
   (yc--async
    project (yc--discovery-script project)
@@ -1033,8 +1064,55 @@ out=$(bitbake-layers show-recipes -f 2>/dev/null) \\
 printf '%s\\n' \"$out\" | grep '\\.bb'
 echo '@@yc-section appends'
 bitbake-layers show-appends 2>/dev/null
+echo '@@yc-section layers'
+layers=$(bitbake-layers show-layers 2>/dev/null)
+printf '%s\\n' \"$layers\"
+echo '@@yc-section realpaths'
+printf '%s\\n' \"$layers\" | awk '$2 ~ /^\\// { print $2 }' | while read -r p; do
+  echo \"$p $(readlink -f \"$p\" 2>/dev/null)\"
+done
+echo '@@yc-section overlayed'
+bitbake-layers show-overlayed 2>/dev/null
 echo '@@yc-section end'
 "))
+
+(defun yc--parse-layers (text &optional realpaths)
+  "Parse `bitbake-layers show-layers' TEXT.
+Return a list of (NAME PATH PRIORITY REALPATH).  REALPATHS is text with
+a \"PATH REALPATH\" line per layer; REALPATH is nil for a layer whose
+path is not a symlink."
+  (let (result real)
+    (dolist (line (split-string (or realpaths "") "\n" t))
+      (when (string-match "\\`\\(/[^ ]*\\) \\(/[^ ]*\\)\\'" line)
+        (push (cons (directory-file-name (match-string 1 line))
+                    (directory-file-name (match-string 2 line)))
+              real)))
+    (dolist (line (split-string text "\n" t))
+      (when (string-match "\\`\\([^ /=]+\\) +\\(/[^ ]*\\) +\\([0-9]+\\) *\\'" line)
+        (let* ((path (directory-file-name (match-string 2 line)))
+               (true (cdr (assoc path real))))
+          (push (list (match-string 1 line) path
+                      (string-to-number (match-string 3 line))
+                      (and true (not (equal true path)) true))
+                result))))
+    (nreverse result)))
+
+(defun yc--parse-overlayed (text)
+  "Parse `bitbake-layers show-overlayed' TEXT.
+Return a list of (PN (LAYER VERSION)...): the first layer is the one
+whose recipe is used, the others are shadowed by it."
+  (let (result current (seen nil))
+    (dolist (line (split-string text "\n" t))
+      (cond ((string-match-p "\\`=== Overlayed recipes" line) (setq seen t))
+            ((not seen))
+            ((string-match "\\`\\([^ :]+\\):\\'" line)
+             (setq current (list (match-string 1 line)))
+             (push current result))
+            ((and current
+                  (string-match "\\`  \\([^ ]+\\) +\\([^ ]+\\)" line))
+             (nconc current (list (list (match-string 1 line)
+                                        (match-string 2 line)))))))
+    (nreverse result)))
 
 (defun yc--parse-recipes (recipes appends)
   "Build the recipe index from bitbake-layers output.
@@ -1065,10 +1143,18 @@ version of each recipe first."
          (recipes (and (assoc "end" sections)
                        (yc--parse-recipes (cdr (assoc "recipes" sections))
                                           (cdr (assoc "appends" sections))))))
-    ;; No build has zero recipes: an empty list means bitbake-layers
-    ;; failed, and saving it would hide every recipe until a refresh.
+    ;; An empty list means bitbake-layers failed.  Do not save it, or
+    ;; no recipe would be found until a refresh.
     (if recipes
-        (yc--cache-put project 'recipes recipes)
+        (progn
+          (yc--cache-put project 'layers
+                         (yc--parse-layers
+                          (or (cdr (assoc "layers" sections)) "")
+                          (cdr (assoc "realpaths" sections))))
+          (yc--cache-put project 'overlayed
+                         (yc--parse-overlayed
+                          (or (cdr (assoc "overlayed" sections)) "")))
+          (yc--cache-put project 'recipes recipes))
       (message "yocto-companion: could not run bitbake-layers for %s" project)
       nil)))
 
@@ -1083,6 +1169,165 @@ afterwards)...")
              project (cdr (yc--call project (yc--recipes-script project))))
         (message nil))
       (yc--cache-get project 'recipes))))
+
+(defun yc-layers (project)
+  "Layers of PROJECT as a list of (NAME PATH PRIORITY), in BBLAYERS order.
+Runs bitbake-layers the first time."
+  (unless (yc--cache-p project 'layers)
+    ;; The saved index is from before layers were recorded.  Rebuild it.
+    (yc--cache-drop project 'recipes)
+    (yc-recipes project))
+  (yc--cache-get project 'layers))
+
+(defun yc--cached-layer-dirs (project)
+  "Layer directories of PROJECT known without asking the remote."
+  (ignore-errors
+    (or (cl-loop for layer in (yc--cache-get project 'layers)
+                 collect (nth 1 layer)
+                 when (nth 3 layer) collect (nth 3 layer))
+        (split-string
+         (or (cdr (assoc "BBLAYERS"
+                         (plist-get (yc--cache-get project 'vars) :vars)))
+             "")
+         " " t))))
+
+(defun yc--layer-prefix (layer path)
+  "The directory of LAYER that remote PATH is under, or nil.
+A symlinked layer also matches by its real path, which is the path a
+file gets when Emacs follows the link."
+  (cl-find-if (lambda (dir)
+                (and dir (string-prefix-p (file-name-as-directory dir) path)))
+              (list (nth 1 layer) (nth 3 layer))))
+
+(defun yc-layer-of (project path)
+  "The layer of PROJECT that remote PATH is in.
+Return (NAME PATH PRIORITY REALPATH) from the cache, or nil if PATH is
+in no known layer."
+  (let (best (best-length -1))
+    (dolist (layer (ignore-errors (yc--cache-get project 'layers)))
+      (let ((prefix (yc--layer-prefix layer path)))
+        (when (and prefix (> (length prefix) best-length))
+          (setq best layer best-length (length prefix)))))
+    best))
+
+(defun yc-short-path (project path)
+  "Remote PATH shortened for display: relative to its layer or the build."
+  (let ((layer (yc-layer-of project path))
+        (root (yc--local (yc-project-root project))))
+    (cond (layer (substring path
+                            (1+ (length (yc--layer-prefix layer path)))))
+          ((string-prefix-p root path) (substring path (length root)))
+          (t path))))
+
+;;;; Views: read-only buffers of links
+
+(defvar-local yc-view-project nil
+  "Project the view in this buffer is about.")
+
+(defvar-local yc-view-recipe nil
+  "Recipe the view in this buffer is about, if any.")
+
+(defvar-local yc-view-redraw nil
+  "Function of one argument that draws this view again.
+The argument is non-nil when the data should be fetched again too.")
+
+(defvar-keymap yc-view-mode-map
+  :doc "Keymap for `yc-view-mode'."
+  :parent (make-composed-keymap button-buffer-map special-mode-map)
+  "g" #'yc-view-refresh
+  "n" #'forward-button
+  "p" #'backward-button)
+
+(define-derived-mode yc-view-mode special-mode "yc-View"
+  "Major mode for the buffers yocto-companion draws.
+Underlined text is a link: RET or a click follows it, TAB moves to the
+next one.  \\<yc-view-mode-map>\\[yc-view-refresh] fetches the data \
+again and redraws."
+  (setq truncate-lines t))
+
+(defun yc-view-refresh ()
+  "Fetch what this view shows again and redraw it."
+  (interactive)
+  (if yc-view-redraw
+      (funcall yc-view-redraw t)
+    (user-error "This buffer cannot be refreshed")))
+
+(with-eval-after-load 'evil
+  (when (fboundp 'evil-set-initial-state)
+    (evil-set-initial-state 'yc-view-mode 'motion))
+  ;; Under evil, g keeps its meaning (gg) and refresh is gr, as in the
+  ;; disassembly buffers.
+  (when (fboundp 'evil-define-key*)
+    (evil-define-key* '(motion normal) yc-view-mode-map
+      (kbd "TAB") #'forward-button
+      (kbd "<backtab>") #'backward-button
+      "gr" #'yc-view-refresh
+      "q" #'quit-window)))
+
+(defmacro yc-with-view (name project &rest body)
+  "Draw BODY into the view buffer NAME for PROJECT and show it.
+BODY runs with the buffer current, empty and writable, in
+`yc-view-mode' or a mode derived from it if the buffer already is."
+  (declare (indent 2))
+  (let ((buffer (make-symbol "buffer")) (proj (make-symbol "project")))
+    `(let ((,buffer (get-buffer-create ,name)) (,proj ,project))
+       (with-current-buffer ,buffer
+         (unless (derived-mode-p 'yc-view-mode) (yc-view-mode))
+         (setq yc-view-project ,proj)
+         (let ((inhibit-read-only t))
+           (erase-buffer)
+           ,@body)
+         (goto-char (point-min)))
+       (pop-to-buffer-same-window ,buffer)
+       ,buffer)))
+
+(defun yc-insert-heading (text)
+  "Insert TEXT as a section heading."
+  (insert (propertize text 'face 'bold) "\n"))
+
+(defun yc-insert-button (label action &optional help)
+  "Insert LABEL as a button that calls ACTION with no arguments."
+  (insert-text-button label 'follow-link t 'help-echo help
+                      'action (lambda (_) (funcall action))))
+
+(defun yc-insert-file-link (project path &optional line label)
+  "Insert a link to remote PATH of PROJECT, optionally at LINE.
+LABEL defaults to PATH shortened by `yc-short-path', with the line."
+  (insert-text-button
+   (or label (concat (yc-short-path project path)
+                     (if line (format ":%d" line) "")))
+   'follow-link t
+   'face 'yc-source-link
+   'help-echo path
+   'yc-file path
+   'action (lambda (_) (yc-visit-remote project path line))))
+
+(defun yc-layer-tag (project path)
+  "The name of the layer PATH is in, formatted for display, or \"\"."
+  (let ((layer (yc-layer-of project path)))
+    (if layer (propertize (car layer) 'face 'font-lock-type-face) "")))
+
+(declare-function xref-make "xref")
+(declare-function xref-make-file-location "xref")
+(declare-function xref-show-xrefs "xref")
+
+(defun yc-xref-items (project hits)
+  "Turn HITS, lists of (FILE LINE TEXT) with remote paths, into xref items."
+  (require 'xref)
+  (mapcar (lambda (h)
+            (xref-make (nth 2 h)
+                       (xref-make-file-location
+                        (yc--remote project (nth 0 h)) (nth 1 h) 0)))
+          hits))
+
+(defun yc-show-hits (project hits)
+  "Show HITS, lists of (FILE LINE TEXT), through xref.
+A single hit is visited directly.  With `consult-xref' as
+`xref-show-xrefs-function' the hits are shown in a picker with preview."
+  (if (cdr hits)
+      (let ((items (yc-xref-items project hits)))
+        (xref-show-xrefs (lambda () items) nil))
+    (yc-visit-remote project (nth 0 (car hits)) (nth 1 (car hits)))))
 
 ;;;###autoload
 (defun yc-project-info (project)
@@ -1169,7 +1414,6 @@ CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT (a .cfg fragment) and rebuild")))
   "n" 'yc-module-info
   "t" 'yc-dtb-decompile
   "b" 'yc-compatible-driver
-  "B" 'yc-driver-nodes
   "R" 'yc-module-recipe
   "A" 'yc-module-bbappends
   "l" 'yc-module-compile-log
@@ -1181,6 +1425,16 @@ CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT (a .cfg fragment) and rebuild")))
   "h" 'yc-struct-layout
   "g" 'yc-gdb-list
   "y" 'yc-dyndbg
+  "I" 'yc-recipe-info
+  "V" 'yc-recipe-var
+  "T" 'yc-recipe-task
+  "N" 'yc-recipe-env
+  "w" 'yc-whence
+  "u" 'yc-unit
+  "M" 'yc-package-info
+  "G" 'yc-layers-grep
+  "Y" 'yc-layers-show
+  "X" 'yc-bitbake-diffsigs
   "K" 'yc-menu
   "?" 'yc-guide)
 (fset 'yc-command-map yc-command-map)
@@ -1201,7 +1455,6 @@ CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT (a .cfg fragment) and rebuild")))
 (autoload 'yc-module-info "yc-nav" nil t)
 (autoload 'yc-dtb-decompile "yc-nav" nil t)
 (autoload 'yc-compatible-driver "yc-nav" nil t)
-(autoload 'yc-driver-nodes "yc-nav" nil t)
 (autoload 'yc-module-recipe "yc-nav" nil t)
 (autoload 'yc-module-bbappends "yc-nav" nil t)
 (autoload 'yc-module-compile-log "yc-nav" nil t)
@@ -1216,6 +1469,20 @@ CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT (a .cfg fragment) and rebuild")))
 (autoload 'yc-gdb-list "yc-nav" nil t)
 (autoload 'yc-dyndbg "yc-nav" nil t)
 (autoload 'yc-clangd-setup "yc-clangd" nil t)
+(autoload 'yc-recipe-info "yc-recipe" nil t)
+(autoload 'yc-recipe-var "yc-recipe" nil t)
+(autoload 'yc-recipe-task "yc-recipe" nil t)
+(autoload 'yc-recipe-env "yc-recipe" nil t)
+(autoload 'yc-recipe-sources "yc-recipe" nil t)
+(autoload 'yc-layers-grep "yc-recipe" nil t)
+(autoload 'yc-layers-show "yc-recipe" nil t)
+(autoload 'yc-bitbake-diffsigs "yc-recipe" nil t)
+(autoload 'yc-whence "yc-image" nil t)
+(autoload 'yc-unit "yc-image" nil t)
+(autoload 'yc-package-info "yc-image" nil t)
+(autoload 'yc-image-select "yc-image" nil t)
+(autoload 'yc-image-rootfs-dired "yc-image" nil t)
+(autoload 'yc-bb-mode "yc-bb" nil t)
 (autoload 'yc-menu "yc-menu" nil t)
 (autoload 'yc-guide "yc-menu" nil t)
 

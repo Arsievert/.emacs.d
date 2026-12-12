@@ -35,6 +35,7 @@
 (load (concat user-emacs-directory "lisp/bootstrap"))
 (load (concat user-emacs-directory "lisp/packages"))
 (load (concat user-emacs-directory "lisp/languages"))
+(load (concat user-emacs-directory "lisp/debugging"))
 (load (concat user-emacs-directory "lisp/ui"))
 (load (concat user-emacs-directory "lisp/behavior"))
 (load (concat user-emacs-directory "lisp/qol"))

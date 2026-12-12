@@ -15,6 +15,7 @@ and a single file of knobs for the things that are commonly changed.
 | `lisp/bootstrap.el`  | Elpaca installer/bootstrap.                        |
 | `lisp/packages.el`   | Core package declarations.                         |
 | `lisp/languages.el`  | Language modes and per-language tweaks.            |
+| `lisp/debugging.el`  | Debugger (dape) configs, buttons and panels.       |
 | `lisp/ui.el`         | Theme, fonts, modeline, icons.                     |
 | `lisp/behavior.el`   | Editing behavior and defaults.                     |
 | `lisp/qol.el`        | Quality-of-life helper functions.                  |
@@ -42,6 +43,7 @@ Override any of them by adding a `setopt` after its `defcustom` block:
 | `my/terminal-mouse`                | `0`            | xterm mouse support in the terminal.           |
 | `my/whitespace-cleanup`            | `t`            | Strip trailing whitespace on save.             |
 | `my/c-profile`                     | `default`      | C/C++ formatting profile (see below).          |
+| `my/debug-projects`                | `nil`          | Per-project debug sessions (see Debugging).    |
 | `my/custom-modules`                | `""`           | Extra elisp to load (wildcards supported).     |
 
 ### C/C++ profiles
@@ -70,6 +72,34 @@ after everything else:
 ```elisp
 (setopt my/custom-modules "~/work/emacs/*.el")
 ```
+
+## Debugging
+
+`C-x C-a d` starts a [dape](https://github.com/svaante/dape) session. For
+C/C++/Rust the `native` config finds the nearest Makefile, `CMakeLists.txt`
+or `Cargo.toml`, builds there, and offers the newest binary it finds.
+
+When a project needs something else, list it in `my/debug-projects` in
+`config.el`. Each entry is a directory followed by what to start for files
+under it; the deepest matching directory wins:
+
+```elisp
+(setopt my/debug-projects
+        '(("~/src/app/" native :program "build/app"
+                               :args ["--verbose"]
+                               :cwd "build"
+                               compile "make debug")))
+```
+
+| Key        | What it sets                                             |
+|------------|----------------------------------------------------------|
+| `:program` | Binary to debug.                                         |
+| `:args`    | Arguments for it, as a vector of strings.                |
+| `:cwd`     | Directory the program runs in.                           |
+| `compile`  | Build command run before each start and restart.         |
+
+Leave out any key to keep the guessed value. Paths are relative to the
+directory holding the build file.
 
 ## Installation
 

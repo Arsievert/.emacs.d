@@ -85,9 +85,6 @@
             (if (file-directory-p venv)
                 (pyvenv-activate venv)))))))
 
-(use-package dape
-  :ensure t)
-
 (use-package dockerfile-mode
   :ensure t)
 

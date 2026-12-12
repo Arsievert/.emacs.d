@@ -105,6 +105,21 @@
   :type 'symbol
   :group 'my/config)
 
+;; Debug-Projects:
+;; Debug sessions per directory, as (DIRECTORY CONFIG KEY VALUE...).
+;; Keys: :program, :args, :cwd, compile.  Unset keys are guessed.
+(defcustom my/debug-projects nil
+  "Debug sessions per directory, as (DIRECTORY . DAPE-COMMAND) entries.
+See `dape-command' for DAPE-COMMAND."
+  :type '(alist :key-type directory :value-type sexp)
+  :group 'my/config)
+
+;; (setopt my/debug-projects
+;;         '(("~/src/app/" native :program "build/app"
+;;                                :args ["--verbose"]
+;;                                :cwd "build"
+;;                                compile "make debug")))
+
 ;; Custom Modules
 ;; Directory or file which contains additional elisp configurations.
 ;; Wildcard can be used to load multiple files within a directory.

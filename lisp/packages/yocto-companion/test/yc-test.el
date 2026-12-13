@@ -606,6 +606,91 @@ ls: noise\n")))
   (let ((default-directory "/tmp/"))
     (should (equal (yc-nav--log-filename "/w/src/a.c") "/w/src/a.c"))))
 
+(ert-deftest yc-test-view-keeps-its-project ()
+  "A buffer drawn for a project acts on that project."
+  (let ((yc-projects '(("a" :root "/ssh:hosta:/build/a/")
+                       ("b" :root "/ssh:hostb:/build/b/")))
+        (yc--registry '(:current "b" :projects nil))
+        (default-directory "/tmp/"))
+    (should (equal (yc-current-project t) "b"))
+    (with-temp-buffer
+      (yc-view-mode)
+      (setq yc-view-project "a")
+      (should (equal (yc-current-project t) "a"))
+      ;; A removed project falls back to the current one.
+      (setq yc-view-project "gone")
+      (should (equal (yc-current-project t) "b")))
+    (with-temp-buffer
+      (setq-local yc-disasm--context '(:project "a" :symbol "f"))
+      (should (equal (yc-current-project t) "a")))
+    (with-temp-buffer
+      (setq-local yc-dts--project "a")
+      (should (equal (yc-current-project t) "a")))))
+
+(ert-deftest yc-test-sources-not-from-root ()
+  "A file:// name is looked up along FILESPATH only."
+  (skip-unless (and (executable-find "bash") (file-exists-p "/tmp")))
+  (let* ((dir (make-temp-file "yc-test-files" t))
+         (run (lambda (names path)
+                (with-temp-buffer
+                  (call-process "bash" nil t nil "-c"
+                                (yc-recipe--sources-script names path))
+                  (yc-recipe--parse-sources (buffer-string))))))
+    (unwind-protect
+        (progn
+          (should-not (string-match-p "^FP=\"\\$FP\":"
+                                      (yc-recipe--sources-script '("a") dir)))
+          ;; No directory of FILESPATH has a tmp.
+          (should-not (funcall run '("tmp") (concat "/nonexistent:" dir)))
+          (should-not (funcall run '("tmp") (concat ":" dir "::")))
+          (make-directory (expand-file-name "tmp" dir))
+          (should (equal (funcall run '("tmp") (concat "/nonexistent:" dir))
+                         `(("tmp" ,(concat dir "/tmp"))))))
+      (delete-directory dir t))))
+
+(ert-deftest yc-test-context-recipe-needs-a-build ()
+  "A bitbake work directory suggests its recipe."
+  (cl-flet ((in (dir) (let ((buffer-file-name nil) (default-directory dir))
+                        (yc-nav--context-recipe))))
+    (let ((yc-projects nil)
+          (yc--registry '(:projects nil)))
+      (should-not (in "/home/me/work/proj/src/lib/"))
+      (should-not (in "/ssh:host:/home/me/work/proj/src/lib/"))
+      (should (equal (in "/b/tmp-glibc/work/all-oe-linux/hello/1.0/git/")
+                     "hello"))
+      (should (equal (in "/ssh:host:/b/tmp/work/all-oe-linux/hello/1.0/")
+                     "hello")))
+    ;; A project's TMPDIR is recognised under any name.
+    (let ((yc-projects '(("t" :root "/tmp/yc-test-root/"
+                          :vars (("TMPDIR" . "/scratch/out")))))
+          (yc--registry '(:projects nil)))
+      (should (equal (in "/scratch/out/work/all-oe-linux/hello/1.0/temp/")
+                     "hello"))
+      (should-not (in "/scratch/other/work/all-oe-linux/hello/1.0/temp/")))))
+
+(ert-deftest yc-test-async-callback-error-is-reported ()
+  "An error in a callback is shown as a message."
+  (skip-unless (executable-find yc-remote-shell))
+  (let ((yc-projects `(("t" :root ,temporary-file-directory)))
+        (yc--registry '(:projects nil))
+        (inhibit-message t)
+        messages)
+    (cl-letf (((symbol-function 'message)
+               (lambda (format-string &rest args)
+                 (when format-string
+                   (push (apply #'format format-string args) messages)))))
+      (let ((proc (yc--async "t" "echo hi"
+                             (lambda (_rc out)
+                               (user-error "Cannot use %s" (string-trim out))))))
+        (while (process-live-p proc) (accept-process-output proc 0.1))
+        (accept-process-output nil 0.1)))
+    (should (member "Cannot use hi" messages))))
+
+(ert-deftest yc-test-pkgdata-dir-is-discovered ()
+  (should (member "PKGDATA_DIR" yc--variables))
+  (yc-test--with-project
+    (should (string-match-p "^VARS=.*PKGDATA_DIR$" (yc--discovery-script "t")))))
+
 ;;;; Menu and guide
 
 (ert-deftest yc-test-current-project-no-prompt ()

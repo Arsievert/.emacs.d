@@ -325,10 +325,12 @@ RET on a compatible string visits the driver that binds to it."
                (yc--q (yc-tool project "dtc")) (yc--q path))
        (lambda (rc output)
          (if (not (eql rc 0))
-             (progn (kill-buffer buffer)
+             (progn (when (buffer-live-p buffer) (kill-buffer buffer))
                     (message "dtc failed on %s: %s" path (string-trim output)))
            (with-current-buffer buffer
+             ;; The buffer holds the output of one dtc run.
              (let ((inhibit-read-only t))
+               (erase-buffer)
                (insert output))
              (yc-dts-mode)
              (setq yc-dts--project project)
@@ -636,6 +638,34 @@ Each element is (PN . DIRECTORIES).  One remote command per session;
                                  (yc--q (yc--need-var project "TMPDIR")))))))
           (puthash key (yc--parse-workdirs out) yc--memory)))))
 
+(defun yc-nav--work-roots ()
+  "The TMPDIR/work/ directories of every project, from the cache alone."
+  (delq nil
+        (mapcar
+         (lambda (p)
+           (let ((tmp (or (cdr (assoc "TMPDIR" (plist-get (cdr p) :vars)))
+                          (cdr (assoc "TMPDIR"
+                                      (plist-get
+                                       (ignore-errors
+                                         (yc--cache-get (car p) 'vars))
+                                       :vars))))))
+             (and tmp (concat (directory-file-name tmp) "/work/"))))
+         (yc--projects))))
+
+(defun yc-nav--work-recipe (file)
+  "The recipe whose work directory FILE is in, or nil.
+A work directory is PN/PV/ under a project's TMPDIR/work/ARCH/, or
+under any tmp*/work/ARCH/ for a build that is not discovered yet."
+  (let ((local (file-local-name file))
+        (rest "\\`[^/]+/\\([^/]+\\)/[^/]+/"))
+    (cond ((string-match "/tmp[^/]*/work/[^/]+/\\([^/]+\\)/[^/]+/" local)
+           (match-string 1 local))
+          ((cl-some (lambda (root)
+                      (and (string-prefix-p root local)
+                           (string-match rest (substring local (length root)))
+                           (match-string 1 (substring local (length root)))))
+                    (yc-nav--work-roots))))))
+
 (defun yc-nav--context-recipe ()
   "Guess the recipe the current buffer belongs to, or nil.
 Works in recipe files and in anything under a recipe's work directory."
@@ -643,8 +673,7 @@ Works in recipe files and in anything under a recipe's work directory."
     (cond ((string-match "/\\([^/_]+\\)\\(?:_[^/]*\\)?\\.bb\\(?:append\\)?\\'"
                          file)
            (match-string 1 file))
-          ((string-match "/work/[^/]+/\\([^/]+\\)/[^/]+/" file)
-           (match-string 1 file)))))
+          ((yc-nav--work-recipe file)))))
 
 (defun yc-nav--read-workdir (project prompt)
   "Read a built recipe of PROJECT with PROMPT; return its work directory."

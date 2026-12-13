@@ -205,12 +205,26 @@ never contacts the remote."
                                 (yc--cached-layer-dirs (car p))))))
               all)))))
 
+(defvar yc-disasm--context)
+(defvar yc-dts--project)
+
+(defun yc--own-project ()
+  "Project the current buffer was drawn for, if it is one of ours.
+A view, a disassembly or a decompiled device tree belongs to the project
+it was made from."
+  (let ((project (or (bound-and-true-p yc-view-project)
+                     (plist-get (bound-and-true-p yc-disasm--context) :project)
+                     (bound-and-true-p yc-dts--project))))
+    (and project (assoc project (yc--projects)) project)))
+
 (defun yc-current-project (&optional no-prompt)
   "Return the current project's name, asking if there is no obvious one.
+A buffer yocto-companion drew for a project answers with that project.
 With NO-PROMPT, return nil instead of asking or signalling an error."
   (let ((current (plist-get (yc--registry) :current))
         (all (yc--projects)))
-    (or (yc--buffer-project)
+    (or (yc--own-project)
+        (yc--buffer-project)
         (and (assoc current all) current)
         (and (assoc yc-default-project all) yc-default-project)
         (and all (null (cdr all)) (caar all))
@@ -391,7 +405,10 @@ CALLBACK is called with the exit code and the output."
                       ""))
                (rc (process-exit-status p)))
            (when (buffer-live-p buffer) (kill-buffer buffer))
-           (funcall callback rc out)))))
+           ;; An error in CALLBACK is shown as a message.
+           (condition-case-unless-debug err
+               (funcall callback rc out)
+             (error (message "%s" (error-message-string err))))))))
     proc))
 
 (defun yc--sections (output)
@@ -476,7 +493,8 @@ so that the next session builds it again."
     "TMPDIR" "WORKDIR" "TOPDIR" "MACHINE" "DEPLOY_DIR_IMAGE"
     "KERNEL_DEVICETREE" "STAGING_BINDIR_TOOLCHAIN" "ARCH" "KERNEL_VERSION"
     "PN" "PV" "FILE" "BBLAYERS" "KERNEL_CC" "DEBUG_PREFIX_MAP"
-    "TARGET_DBGSRC_DIR" "KERNEL_SRC_PATH" "MULTIMACH_TARGET_SYS")
+    "TARGET_DBGSRC_DIR" "KERNEL_SRC_PATH" "MULTIMACH_TARGET_SYS"
+    "PKGDATA_DIR")
   "Variables read from `bitbake -e'.")
 
 (defconst yc--cross-tools '("objdump" "nm" "addr2line" "readelf"))
@@ -1032,25 +1050,46 @@ Run this after a rebuild."
                        (directory-files dir t "\\`image-.*\\.eld\\'")))
       (delete-file file)))
   (dolist (buffer (buffer-list))
-    (when (and (string-prefix-p " *yc-env " (buffer-name buffer))
-               (equal (buffer-local-value 'yc-view-project buffer) project))
+    (when (or (and (string-prefix-p " *yc-env " (buffer-name buffer))
+                   (equal (buffer-local-value 'yc-view-project buffer) project))
+              ;; Device trees are decompiled again on next use.
+              (and (string-prefix-p "*yc-dts: " (buffer-name buffer))
+                   (boundp 'yc-dts--project)
+                   (equal (buffer-local-value 'yc-dts--project buffer)
+                          project)))
       (kill-buffer buffer)))
   (message "yocto-companion: refreshing %s in the background..." project)
-  (yc--async
-   project (yc--discovery-script project)
-   (lambda (_rc out)
-     (yc--discovery-ingest project out)
-     (yc--async
-      project (yc--index-script project)
-      (lambda (_rc out)
-        (yc--index-ingest project out)
-        (message "yocto-companion: %s refreshed (%d modules); recipes..."
-                 project (length (yc--cache-get project 'modules)))
+  (let ((step (lambda (function)
+                ;; A step that fails reports which refresh stopped, and
+                ;; why.
+                (lambda (_rc out)
+                  (condition-case-unless-debug err
+                      (funcall function out)
+                    (error
+                     (message "yocto-companion: refreshing %s stopped: %s"
+                              project (error-message-string err))))))))
+    (yc--async
+     project (yc--discovery-script project)
+     (funcall
+      step
+      (lambda (out)
+        (yc--discovery-ingest project out)
         (yc--async
-         project (yc--recipes-script project)
-         (lambda (_rc out)
-           (yc--recipes-ingest project out)
-           (message "yocto-companion: %s fully refreshed" project))))))))
+         project (yc--index-script project)
+         (funcall
+          step
+          (lambda (out)
+            (yc--index-ingest project out)
+            (message "yocto-companion: %s refreshed (%d modules); recipes..."
+                     project (length (yc--cache-get project 'modules)))
+            (yc--async
+             project (yc--recipes-script project)
+             (funcall
+              step
+              (lambda (out)
+                (yc--recipes-ingest project out)
+                (message "yocto-companion: %s fully refreshed"
+                         project))))))))))))
 
 (defun yc--recipes-script (project)
   (concat

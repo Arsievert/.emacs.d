@@ -760,12 +760,13 @@ anything fetched from elsewhere."
   "Shell text printing NAME<TAB>PATH for every copy of NAMES in FILESPATH."
   (concat
    "FP=\n"
-   (mapconcat (lambda (dir) (format "FP=\"$FP\":%s\n" (yc--q dir)))
+   ;; FP is the directories of FILESPATH joined by colons.
+   (mapconcat (lambda (dir) (format "FP=\"${FP:+$FP:}\"%s\n" (yc--q dir)))
               (split-string (or filespath "") ":" t) "")
    (if names
        (format "for n in \\\n%s\ndo
   ( IFS=:; for d in $FP; do
-      [ -e \"$d/$n\" ] && printf '%%s\\t%%s\\n' \"$n\" \"${d%%/}/$n\"
+      [ -n \"$d\" ] && [ -e \"$d/$n\" ] && printf '%%s\\t%%s\\n' \"$n\" \"${d%%/}/$n\"
     done )
 done\n"
                (yc--q-lines names))

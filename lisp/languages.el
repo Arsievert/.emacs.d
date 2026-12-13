@@ -108,7 +108,7 @@
              yc-oops-mode yc-oops-decode-region yc-disassemble
              yc-config-show yc-recipe-visit yc-dtb-decompile yc-clangd-setup
              yc-recipe-info yc-recipe-var yc-recipe-task yc-whence yc-unit
-             yc-package-info yc-layers-grep yc-bitbake)
+             yc-package-info yc-layers-grep yc-bitbake-diffsigs)
   :hook (bb-mode . yc-bb-mode)
   :bind-keymap ("C-c K" . yc-command-map)
   ;; Projects can be declared here, or added per machine with

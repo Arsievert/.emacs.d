@@ -90,8 +90,10 @@
 
 ;; BitBake recipes/classes/appends (local package: lisp/packages/bb-mode.el)
 (use-package bb-mode
-  :ensure nil
-  :load-path "lisp/packages/"
+  :ensure (bb-mode
+           :type file
+           :main "~/.emacs.d/lisp/packages/bb-mode.el"
+           :files ("bb-mode.el"))
   :mode ("\\.bb\\'" "\\.bbappend\\'" "\\.bbclass\\'" "\\.inc\\'"))
 
 ;; Yocto build trees over TRAMP: recipes as bitbake sees them, what is in
@@ -101,14 +103,9 @@
 ;; In recipe files `yc-bb-mode' makes M-. follow classes, includes,
 ;; file:// entries, variables and tasks.
 (use-package yocto-companion
-  :ensure nil
-  :load-path "lisp/packages/yocto-companion/"
-  :commands (yc-menu yc-guide
-             yc-project-add yc-project-switch yc-project-info yc-refresh
-             yc-oops-mode yc-oops-decode-region yc-disassemble
-             yc-config-show yc-recipe-visit yc-dtb-decompile yc-clangd-setup
-             yc-recipe-info yc-recipe-var yc-recipe-task yc-whence yc-unit
-             yc-package-info yc-layers-grep yc-bitbake-diffsigs)
+  :ensure (yocto-companion
+           :type file
+           :main "~/.emacs.d/lisp/packages/yocto-companion/yocto-companion.el")
   :hook (bb-mode . yc-bb-mode)
   :bind-keymap ("C-c K" . yc-command-map)
   ;; Projects can be declared here, or added per machine with

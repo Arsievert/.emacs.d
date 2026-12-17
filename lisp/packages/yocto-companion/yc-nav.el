@@ -157,11 +157,15 @@ Searches .cfg fragments, defconfigs and recipes in every layer."
   (interactive (list (yc-read-config (yc-current-project) "Who sets")))
   (let* ((project (yc-current-project))
          (bare (string-remove-prefix "CONFIG_" name))
-         (layers (split-string (or (yc-var project "BBLAYERS") "") " " t))
+         (layers (or (split-string
+                      (or (cdr (assoc "BBLAYERS" (yc--prop project :vars))) "")
+                      " " t)
+                     (mapcar #'cadr (yc-layers project))
+                     (split-string (or (yc-var project "BBLAYERS") "") " " t)))
          (hits (progn
                  (unless layers
-                   (user-error "BBLAYERS is unknown (discovery fell back to \
-globbing); set it in the project's :vars"))
+                   (user-error "The layers are unknown (bitbake-layers \
+failed); set BBLAYERS in the project's :vars"))
                  (yc-nav--grep
                   project
                   (format "grep -rnE --include='*.cfg' --include='*defconfig*' \

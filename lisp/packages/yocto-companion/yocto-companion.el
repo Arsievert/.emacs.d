@@ -622,20 +622,24 @@ kernel been built?  Output:\n%s"
           project (cdr (yc--call project (yc--discovery-script project))))
     (message "yocto-companion: discovering %s...done" project)))
 
+(defun yc--conf-stamp (project name)
+  "Modification time of conf/NAME in PROJECT, in seconds, as a string.
+Return nil if the file cannot be read."
+  (let ((mtime (ignore-errors
+                 (yc--ensure-reachable project)
+                 (file-attribute-modification-time
+                  (file-attributes
+                   (expand-file-name (concat "conf/" name)
+                                     (yc-project-root project)))))))
+    (and mtime (format-time-string "%s" mtime))))
+
 (defun yc--stale-p (project data)
   "Check, once per session, whether conf/local.conf changed since DATA."
   (let ((key (cons (yc-project-root project) 'stamp-checked)))
     (unless (gethash key yc--memory)
       (puthash key t yc--memory)
-      (let* ((conf (expand-file-name "conf/local.conf"
-                                     (yc-project-root project)))
-             (mtime (ignore-errors
-                      (yc--ensure-reachable project)
-                      (file-attribute-modification-time
-                       (file-attributes conf)))))
-        (and mtime
-             (not (equal (format-time-string "%s" mtime)
-                         (plist-get data :stamp))))))))
+      (let ((stamp (yc--conf-stamp project "local.conf")))
+        (and stamp (not (equal stamp (plist-get data :stamp))))))))
 
 (defun yc--discovery (project)
   "Return the vars index for PROJECT, discovering if needed."
@@ -1091,18 +1095,15 @@ Run this after a rebuild."
                 (message "yocto-companion: %s fully refreshed"
                          project))))))))))))
 
-(defun yc--recipes-script (project)
+(defun yc--layers-script-head (project)
+  "Shell text that enters PROJECT's bitbake environment and lists its layers.
+The list is what `bitbake-layers show-layers' prints, followed by the
+real path of each layer."
   (concat
    (yc--script-head project)
    (yc--env-function project)
    "yc_env >/dev/null 2>&1 || { echo '@@yc-error no bitbake environment'; exit 0; }
 cd \"$YC_ROOT\"
-echo '@@yc-section recipes'
-out=$(bitbake-layers show-recipes -f 2>/dev/null) \\
-  || { echo '@@yc-error bitbake-layers failed'; exit 0; }
-printf '%s\\n' \"$out\" | grep '\\.bb'
-echo '@@yc-section appends'
-bitbake-layers show-appends 2>/dev/null
 echo '@@yc-section layers'
 layers=$(bitbake-layers show-layers 2>/dev/null)
 printf '%s\\n' \"$layers\"
@@ -1110,16 +1111,35 @@ echo '@@yc-section realpaths'
 printf '%s\\n' \"$layers\" | awk '$2 ~ /^\\// { print $2 }' | while read -r p; do
   echo \"$p $(readlink -f \"$p\" 2>/dev/null)\"
 done
+"))
+
+(defun yc--layers-script (project)
+  (concat (yc--layers-script-head project) "echo '@@yc-section end'\n"))
+
+(defun yc--recipes-script (project)
+  (concat
+   (yc--layers-script-head project)
+   "echo '@@yc-section recipes'
+out=$(bitbake-layers show-recipes -f 2>/dev/null) \\
+  || { echo '@@yc-error bitbake-layers failed'; exit 0; }
+printf '%s\\n' \"$out\" | grep '\\.bb'
+echo '@@yc-section appends'
+bitbake-layers show-appends 2>/dev/null
 echo '@@yc-section overlayed'
 bitbake-layers show-overlayed 2>/dev/null
 echo '@@yc-section end'
 "))
 
+(defun yc--clean-path (path)
+  "Absolute remote PATH without \"..\" components or a trailing slash.
+This is the form the path has in the name of a visited file."
+  (directory-file-name (expand-file-name path "/")))
+
 (defun yc--parse-layers (text &optional realpaths)
   "Parse `bitbake-layers show-layers' TEXT.
 Return a list of (NAME PATH PRIORITY REALPATH).  REALPATHS is text with
 a \"PATH REALPATH\" line per layer; REALPATH is nil for a layer whose
-path is not a symlink."
+path is not a symlink.  PATH has its \"..\" components removed."
   (let (result real)
     (dolist (line (split-string (or realpaths "") "\n" t))
       (when (string-match "\\`\\(/[^ ]*\\) \\(/[^ ]*\\)\\'" line)
@@ -1128,10 +1148,12 @@ path is not a symlink."
               real)))
     (dolist (line (split-string text "\n" t))
       (when (string-match "\\`\\([^ /=]+\\) +\\(/[^ ]*\\) +\\([0-9]+\\) *\\'" line)
-        (let* ((path (directory-file-name (match-string 2 line)))
-               (true (cdr (assoc path real))))
-          (push (list (match-string 1 line) path
-                      (string-to-number (match-string 3 line))
+        (let* ((name (match-string 1 line))
+               (priority (string-to-number (match-string 3 line)))
+               (listed (directory-file-name (match-string 2 line)))
+               (true (cdr (assoc listed real)))
+               (path (yc--clean-path listed)))
+          (push (list name path priority
                       (and true (not (equal true path)) true))
                 result))))
     (nreverse result)))
@@ -1177,19 +1199,24 @@ version of each recipe first."
                                                  (gethash base by-file)))))))))
     (nreverse result)))
 
+(defun yc--sections-layers (sections)
+  "The layers in SECTIONS, the parsed output of a layers or recipes script."
+  (yc--parse-layers (or (cdr (assoc "layers" sections)) "")
+                    (cdr (assoc "realpaths" sections))))
+
 (defun yc--recipes-ingest (project output)
   (let* ((sections (yc--sections output))
+         (layers (yc--sections-layers sections))
          (recipes (and (assoc "end" sections)
                        (yc--parse-recipes (cdr (assoc "recipes" sections))
                                           (cdr (assoc "appends" sections))))))
     ;; An empty list means bitbake-layers failed.  Do not save it, or
     ;; no recipe would be found until a refresh.
+    (when layers
+      (puthash (cons (yc-project-root project) 'layers-checked) t yc--memory)
+      (yc--cache-put project 'layers layers))
     (if recipes
         (progn
-          (yc--cache-put project 'layers
-                         (yc--parse-layers
-                          (or (cdr (assoc "layers" sections)) "")
-                          (cdr (assoc "realpaths" sections))))
           (yc--cache-put project 'overlayed
                          (yc--parse-overlayed
                           (or (cdr (assoc "overlayed" sections)) "")))
@@ -1197,10 +1224,32 @@ version of each recipe first."
       (message "yocto-companion: could not run bitbake-layers for %s" project)
       nil)))
 
+(defun yc--layers-changed-p (project)
+  "Check, once per session, whether the saved layers are still the layers.
+`bitbake-layers show-layers' is asked, and its answer is saved when it
+differs from the saved one."
+  (let ((key (cons (yc-project-root project) 'layers-checked)))
+    (unless (gethash key yc--memory)
+      (puthash key t yc--memory)
+      (message "yocto-companion: checking the layers of %s (bitbake-layers \
+show-layers)..." project)
+      (let ((layers (ignore-errors
+                      (yc--sections-layers
+                       (yc--sections
+                        (cdr (yc--call project
+                                       (yc--layers-script project))))))))
+        (message nil)
+        (and layers
+             (not (equal layers (yc--cache-get project 'layers)))
+             (yc--cache-put project 'layers layers))))))
+
 (defun yc-recipes (project)
-  "Return the recipe index for PROJECT, running bitbake-layers if needed."
+  "Return the recipe index for PROJECT, running bitbake-layers if needed.
+It is needed the first time, and when `bitbake-layers show-layers'
+lists other layers than the saved ones.  If bitbake-layers fails the
+saved index stays in use."
   (let ((data (yc--cache-get project 'recipes 'yc--none)))
-    (if (not (eq data 'yc--none))
+    (if (not (or (eq data 'yc--none) (yc--layers-changed-p project)))
         data
       (message "yocto-companion: listing recipes (bitbake-layers, cached \
 afterwards)...")
@@ -1211,11 +1260,12 @@ afterwards)...")
 
 (defun yc-layers (project)
   "Layers of PROJECT as a list of (NAME PATH PRIORITY), in BBLAYERS order.
-Runs bitbake-layers the first time."
+They are the layers `bitbake-layers show-layers' lists, asked the first
+time and once in each later session."
   (unless (yc--cache-p project 'layers)
     ;; The saved index is from before layers were recorded.  Rebuild it.
-    (yc--cache-drop project 'recipes)
-    (yc-recipes project))
+    (yc--cache-drop project 'recipes))
+  (yc-recipes project)
   (yc--cache-get project 'layers))
 
 (defun yc--cached-layer-dirs (project)
@@ -1224,11 +1274,13 @@ Runs bitbake-layers the first time."
     (or (cl-loop for layer in (yc--cache-get project 'layers)
                  collect (nth 1 layer)
                  when (nth 3 layer) collect (nth 3 layer))
-        (split-string
-         (or (cdr (assoc "BBLAYERS"
-                         (plist-get (yc--cache-get project 'vars) :vars)))
-             "")
-         " " t))))
+        (mapcar #'yc--clean-path
+                (split-string
+                 (or (cdr (assoc "BBLAYERS"
+                                 (plist-get (yc--cache-get project 'vars)
+                                            :vars)))
+                     "")
+                 " " t)))))
 
 (defun yc--layer-prefix (layer path)
   "The directory of LAYER that remote PATH is under, or nil.
@@ -1242,7 +1294,8 @@ file gets when Emacs follows the link."
   "The layer of PROJECT that remote PATH is in.
 Return (NAME PATH PRIORITY REALPATH) from the cache, or nil if PATH is
 in no known layer."
-  (let (best (best-length -1))
+  (let ((path (yc--clean-path path))
+        best (best-length -1))
     (dolist (layer (ignore-errors (yc--cache-get project 'layers)))
       (let ((prefix (yc--layer-prefix layer path)))
         (when (and prefix (> (length prefix) best-length))
@@ -1251,8 +1304,9 @@ in no known layer."
 
 (defun yc-short-path (project path)
   "Remote PATH shortened for display: relative to its layer or the build."
-  (let ((layer (yc-layer-of project path))
-        (root (yc--local (yc-project-root project))))
+  (let* ((path (yc--clean-path path))
+         (layer (yc-layer-of project path))
+         (root (yc--local (yc-project-root project))))
     (cond (layer (substring path
                             (1+ (length (yc--layer-prefix layer path)))))
           ((string-prefix-p root path) (substring path (length root)))

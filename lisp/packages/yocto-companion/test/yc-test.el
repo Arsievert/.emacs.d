@@ -43,6 +43,7 @@
                     (yc--parse-discovery (yc-test--fixture "bitbake-e.txt"))
                     yc--memory)
            (puthash '("/tmp/yc-test-root/" . stamp-checked) t yc--memory)
+           (puthash '("/tmp/yc-test-root/" . layers-checked) t yc--memory)
            ,@body)
        (delete-directory yc-cache-directory t))))
 
@@ -1003,6 +1004,61 @@ sshd_config\t/l/core/openssh/sshd_config\n")
     (should (equal (nth 3 (assoc "meta-ssh-hardening" layers))
                    "/workdir/meta-ssh-hardening"))
     (should-not (nth 3 (assoc "raspberrypi" layers)))))
+
+(ert-deftest yc-test-layer-outside-the-build ()
+  "A layer listed relative to TOPDIR owns the files Emacs visits in it."
+  (yc-test--with-project
+    (yc--cache-put "t" 'layers
+                   (yc--parse-layers
+                    "meta-out  /b/build/../../src/meta-out  7\n"
+                    "/b/build/../../src/meta-out /data/meta-out\n"))
+    (should (equal (yc--cache-get "t" 'layers)
+                   '(("meta-out" "/src/meta-out" 7 "/data/meta-out"))))
+    (dolist (file '("/src/meta-out/recipes-x/x.bb"
+                    "/data/meta-out/recipes-x/x.bb"
+                    "/b/build/../../src/meta-out/recipes-x/x.bb"))
+      (should (equal (car (yc-layer-of "t" file)) "meta-out"))
+      (should (equal (yc-short-path "t" file) "recipes-x/x.bb")))
+    (let ((default-directory "/src/meta-out/recipes-x/"))
+      (should (equal (yc--buffer-project) "t")))))
+
+(ert-deftest yc-test-layers-follow-show-layers ()
+  "The layers are the ones show-layers lists in the current session."
+  (yc-test--with-project
+    (let ((checks 0) (listings 0)
+          (layers "core  /l/core  5\n"))
+      (cl-letf (((symbol-function 'yc--call)
+                 (lambda (_project script)
+                   (let ((recipes (string-search "show-recipes" script)))
+                     (if recipes (cl-incf listings) (cl-incf checks))
+                     (cons 0 (concat "@@yc-section layers\n" layers
+                                     "@@yc-section realpaths\n"
+                                     (and recipes
+                                          "@@yc-section recipes\n\
+  /l/foo_1.0.bb\n@@yc-section appends\n")
+                                     "@@yc-section end\n"))))))
+        (should (equal (mapcar #'car (yc-layers "t")) '("core")))
+        (should (equal (list checks listings) '(0 1)))
+        ;; A new session with the same layers keeps the recipe index.
+        (yc--forget "t")
+        (should (equal (mapcar #'car (yc-layers "t")) '("core")))
+        (yc-layers "t")
+        (should (equal (list checks listings) '(1 1)))
+        (setq layers (concat layers "meta-out  /src/f1/f2/meta-out  7\n"))
+        (yc--forget "t")
+        (should (equal (mapcar #'car (yc-layers "t")) '("core" "meta-out")))
+        (should (equal (list checks listings) '(2 2)))))))
+
+(ert-deftest yc-test-layers-are-kept-without-recipes ()
+  "The layers show-layers lists are saved when show-recipes fails."
+  (yc-test--with-project
+    (cl-letf (((symbol-function 'yc--call)
+               (lambda (&rest _)
+                 (cons 0 "@@yc-section layers\nmeta-out  /src/meta-out  7\n\
+@@yc-section realpaths\n@@yc-section recipes\n\
+@@yc-error bitbake-layers failed\n"))))
+      (should (equal (yc-layers "t") '(("meta-out" "/src/meta-out" 7 nil))))
+      (should-not (yc--cache-p "t" 'recipes)))))
 
 (ert-deftest yc-test-parse-overlayed ()
   (should (equal (yc--parse-overlayed

@@ -509,7 +509,8 @@ so that the next session builds it again."
      (if init
          (format "  eval %s\n" (yc--q init))
        "  if [ -f ./init-build-env ]; then . ./init-build-env; return; fi
-  for l in $(grep -o '/[^\" \\\\]*' conf/bblayers.conf 2>/dev/null); do
+  for l in $(sed \"s|\\${TOPDIR}|$YC_ROOT|g\" conf/bblayers.conf 2>/dev/null \\
+             | grep -o '/[^\" \\\\]*'); do
     d=$l
     while [ -n \"$d\" ] && [ \"$d\" != / ]; do
       if [ -f \"$d/oe-init-build-env\" ]; then
@@ -1567,6 +1568,9 @@ CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT (a .cfg fragment) and rebuild")))
 (autoload 'yc-recipe-task "yc-recipe" nil t)
 (autoload 'yc-recipe-env "yc-recipe" nil t)
 (autoload 'yc-recipe-sources "yc-recipe" nil t)
+(autoload 'yc-recipe--fontify "yc-recipe")
+(autoload 'yc-image-installed-p "yc-image")
+(autoload 'yc-image--pkgdata-recipe "yc-image")
 (autoload 'yc-layers-grep "yc-recipe" nil t)
 (autoload 'yc-layers-show "yc-recipe" nil t)
 (autoload 'yc-bitbake-diffsigs "yc-recipe" nil t)

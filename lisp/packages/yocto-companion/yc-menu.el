@@ -427,6 +427,82 @@ the kernel\n        source and in out-of-tree modules.")
 above is answered\n        from that cache, so a stale one gives stale answers.")
   (insert "\n"))
 
+(defun yc-menu--setting (name text &optional option)
+  "Insert a settings line: NAME, then TEXT.
+With OPTION, a user option, NAME is a button that customizes it."
+  (insert "    ")
+  (if option
+      (insert-text-button name
+                          'follow-link t
+                          'help-echo (format "Customize `%s'" option)
+                          'action (lambda (_) (customize-option option)))
+    (insert (propertize name 'face 'font-lock-constant-face)))
+  (insert (make-string (max 2 (- 26 (length name))) ?\s) text "\n"))
+
+(defun yc-menu--insert-settings ()
+  (insert (propertize "Change how the build is found\n" 'face 'bold))
+  (insert "    A project is an entry (NAME . PLIST) of ")
+  (insert-text-button "yc-projects"
+                      'follow-link t
+                      'action (lambda (_) (customize-option 'yc-projects)))
+  (insert ".  A project added with "
+          (yc-menu--key "P")
+          " has only :root;\n    declare it there to give it the other keys.  \
+Refresh with "
+          (yc-menu--key "r")
+          " after a change.\n")
+  (yc-menu--setting ":root"
+                    "The build directory, the one with conf/local.conf.")
+  (yc-menu--setting ":init"
+                    "Shell command that sets up the bitbake environment, \
+run from :root.\n                              Replaces the search for \
+init-build-env and oe-init-build-env.")
+  (yc-menu--setting ":kernel-recipe"
+                    "Recipe asked for the kernel's locations.")
+  (yc-menu--setting ":module-dirs"
+                    "More directories to search for .ko files, added to the \
+work directories.")
+  (yc-menu--setting ":vars"
+                    "Alist of (\"NAME\" . \"VALUE\").  Each entry replaces \
+what was discovered\n                              for that name; the other \
+names keep their discovered values.")
+  (insert "\n    Names :vars takes\n")
+  (yc-menu--setting "  locations"
+                    "TMPDIR  TOPDIR  WORKDIR  B  S  STAGING_KERNEL_DIR  \
+STAGING_KERNEL_BUILDDIR\n                              DEPLOY_DIR_IMAGE  \
+PKGDATA_DIR  STAGING_BINDIR_TOOLCHAIN")
+  (yc-menu--setting "  kernel and machine"
+                    "MACHINE  ARCH  PN  PV  FILE  KERNEL_VERSION  \
+KERNEL_DEVICETREE\n                              TARGET_PREFIX  \
+MULTIMACH_TARGET_SYS")
+  (yc-menu--setting "  layers"
+                    "BBLAYERS, the whole list, for the search for what sets \
+a CONFIG_ option.")
+  (yc-menu--setting "  debug info paths"
+                    "KERNEL_CC  DEBUG_PREFIX_MAP  TARGET_DBGSRC_DIR  \
+KERNEL_SRC_PATH")
+  (yc-menu--setting "  tools"
+                    "OBJDUMP  NM  ADDR2LINE  READELF  DTC  PAHOLE  GDB  \
+CLANGD, as absolute\n                              paths on the remote side.")
+  (insert "\n    Options for every project\n")
+  (yc-menu--setting "yc-init-command"
+                    "The default for :init." 'yc-init-command)
+  (yc-menu--setting "yc-kernel-recipe"
+                    "The default for :kernel-recipe." 'yc-kernel-recipe)
+  (yc-menu--setting "yc-remote-shell"
+                    "Shell that runs every remote script." 'yc-remote-shell)
+  (yc-menu--setting "yc-default-project"
+                    "Project used when none is selected." 'yc-default-project)
+  (yc-menu--setting "yc-cache-directory"
+                    "Where the local cache is kept." 'yc-cache-directory)
+  (yc-menu--setting "yc-clangd-remove-flags"
+                    "The whole list of GCC flags the .clangd file removes."
+                    'yc-clangd-remove-flags)
+  (yc-menu--setting "yc-disasm-show-source"
+                    "Source lines between instructions in a disassembly."
+                    'yc-disasm-show-source)
+  (insert "\n"))
+
 (defvar-keymap yc-guide-mode-map
   :doc "Keymap for `yc-guide-mode'."
   "m" #'yc-menu
@@ -464,6 +540,7 @@ menu.  Here, m opens the menu and g redraws.\n\n"
 keys shown in it, or\nbind `yc-command-map' to a key.\n\n"))
         (yc-menu--insert-checklist project)
         (yc-menu--insert-walkthroughs)
+        (yc-menu--insert-settings)
         (insert (propertize "With Embark\n" 'face 'bold)
                 "    embark-act on a stack frame, a CONFIG_ name, a \
 compatible string, a module name,\n    a unit name, a bitbake variable or a \

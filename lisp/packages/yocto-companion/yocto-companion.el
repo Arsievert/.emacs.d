@@ -502,10 +502,26 @@ so that the next session builds it again."
 (defconst yc--host-tools '("clangd" "pahole" "gdb" "gdb-multiarch" "python3"))
 
 (defun yc--env-function (project)
-  "Shell text defining yc_env, which sets up the bitbake environment."
+  "Shell text defining yc_env, which sets up the bitbake environment.
+The setup command runs with the root as its first positional parameter,
+which is the build directory `oe-init-build-env' takes when it is
+sourced without arguments.  Afterwards the environment is pinned to the
+root: BUILDDIR and its entry in BBPATH name the root, and so does the
+working directory."
   (let ((init (or (yc--prop project :init) yc-init-command)))
     (concat
-     "yc_env() {\n"
+     "yc_env() {
+  yc_init \"$YC_ROOT\" || return
+  if [ -n \"$BUILDDIR\" ] && [ ! \"$BUILDDIR\" -ef \"$YC_ROOT\" ]; then
+    if [ -n \"$BBPATH\" ]; then
+      BBPATH=$(printf '%s' \":$BBPATH:\" \\
+               | sed \"s|:$BUILDDIR:|:$YC_ROOT:|g;s|^:||;s|:\\$||\")
+    fi
+    BUILDDIR=$YC_ROOT
+  fi
+  cd \"$YC_ROOT\"
+}
+yc_init() {\n"
      (if init
          (format "  eval %s\n" (yc--q init))
        "  if [ -f ./init-build-env ]; then . ./init-build-env; return; fi

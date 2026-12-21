@@ -422,6 +422,22 @@ CALLBACK is called with the exit code and the output."
     (when name (push (cons name (substring output start)) result))
     (nreverse result)))
 
+(defun yc--log (format-string &rest args)
+  "Append a timestamped line to the buffer *yc-log*.
+FORMAT-STRING and ARGS are as for `format'."
+  (with-current-buffer (get-buffer-create "*yc-log*")
+    (save-excursion
+      (goto-char (point-max))
+      (insert (format-time-string "%T ")
+              (apply #'format format-string args) "\n"))))
+
+(defun yc--log-layers (label layers)
+  "Log LAYERS, a list of (NAME PATH PRIORITY REALPATH), under LABEL."
+  (yc--log "%s: %d layer(s)" label (length layers))
+  (dolist (layer layers)
+    (yc--log "    %-28s %4s  %s%s" (nth 0 layer) (nth 2 layer) (nth 1 layer)
+             (if (nth 3 layer) (format "  -> %s" (nth 3 layer)) ""))))
+
 (defun yc--marker (output tag)
   "Return the text after the first `@@yc-TAG ' line in OUTPUT, or nil."
   (when (string-match (format "^@@yc-%s\\(?: \\(.*\\)\\)?$" (regexp-quote tag))
@@ -1115,19 +1131,31 @@ Run this after a rebuild."
 (defun yc--layers-script-head (project)
   "Shell text that enters PROJECT's bitbake environment and lists its layers.
 The list is what `bitbake-layers show-layers' prints, followed by the
-real path of each layer."
+real path of each layer and by a layers-log section: the exit status
+and standard error of show-layers and the environment it ran in."
   (concat
    (yc--script-head project)
    (yc--env-function project)
    "yc_env >/dev/null 2>&1 || { echo '@@yc-error no bitbake environment'; exit 0; }
 cd \"$YC_ROOT\"
 echo '@@yc-section layers'
-layers=$(bitbake-layers show-layers 2>/dev/null)
+yc_err=$(mktemp 2>/dev/null || echo \"/tmp/yc-layers-err.$$\")
+layers=$(bitbake-layers show-layers 2>\"$yc_err\")
+yc_rc=$?
 printf '%s\\n' \"$layers\"
 echo '@@yc-section realpaths'
 printf '%s\\n' \"$layers\" | awk '$2 ~ /^\\// { print $2 }' | while read -r p; do
   echo \"$p $(readlink -f \"$p\" 2>/dev/null)\"
 done
+echo '@@yc-section layers-log'
+echo \"show-layers exit status: $yc_rc\"
+echo \"bitbake-layers: $(command -v bitbake-layers)\"
+echo \"pwd: $(pwd)\"
+echo \"BUILDDIR: $BUILDDIR\"
+echo \"BBPATH: $BBPATH\"
+echo \"show-layers stderr:\"
+cat \"$yc_err\" 2>/dev/null
+rm -f \"$yc_err\"
 "))
 
 (defun yc--layers-script (project)
@@ -1164,7 +1192,9 @@ path is not a symlink.  PATH has its \"..\" components removed."
                     (directory-file-name (match-string 2 line)))
               real)))
     (dolist (line (split-string text "\n" t))
-      (when (string-match "\\`\\([^ /=]+\\) +\\(/[^ ]*\\) +\\([0-9]+\\) *\\'" line)
+      (if (not (string-match
+                "\\`\\([^ /=]+\\) +\\(/[^ ]*\\) +\\([0-9]+\\) *\\'" line))
+          (yc--log "show-layers line is not a layer: %S" line)
         (let* ((name (match-string 1 line))
                (priority (string-to-number (match-string 3 line)))
                (listed (directory-file-name (match-string 2 line)))
@@ -1218,10 +1248,21 @@ version of each recipe first."
 
 (defun yc--sections-layers (sections)
   "The layers in SECTIONS, the parsed output of a layers or recipes script."
-  (yc--parse-layers (or (cdr (assoc "layers" sections)) "")
-                    (cdr (assoc "realpaths" sections))))
+  (yc--log "sections in the output: %s"
+           (mapconcat #'car sections " "))
+  (dolist (line (split-string (or (cdr (assoc "layers-log" sections)) "")
+                              "\n" t))
+    (yc--log "  remote| %s" line))
+  (let ((layers (yc--parse-layers (or (cdr (assoc "layers" sections)) "")
+                                  (cdr (assoc "realpaths" sections)))))
+    (yc--log-layers "parsed from show-layers" layers)
+    layers))
 
 (defun yc--recipes-ingest (project output)
+  (yc--log "ingesting the recipes script output of %s (%d characters)"
+           project (length output))
+  (let ((err (yc--marker output "error")))
+    (when err (yc--log "the script reported an error: %s" err)))
   (let* ((sections (yc--sections output))
          (layers (yc--sections-layers sections))
          (recipes (and (assoc "end" sections)
@@ -1229,9 +1270,15 @@ version of each recipe first."
                                           (cdr (assoc "appends" sections))))))
     ;; An empty list means bitbake-layers failed.  Do not save it, or
     ;; no recipe would be found until a refresh.
-    (when layers
+    (if (not layers)
+        (yc--log "no layers parsed; the saved layers are kept")
       (puthash (cons (yc-project-root project) 'layers-checked) t yc--memory)
-      (yc--cache-put project 'layers layers))
+      (yc--cache-put project 'layers layers)
+      (yc--log "saved %d layer(s)" (length layers)))
+    (yc--log "recipes: %s"
+             (cond (recipes (format "%d parsed" (length recipes)))
+                   ((assoc "end" sections) "none parsed")
+                   (t "the script stopped before its end section")))
     (if recipes
         (progn
           (yc--cache-put project 'overlayed
@@ -1246,18 +1293,37 @@ version of each recipe first."
 `bitbake-layers show-layers' is asked, and its answer is saved when it
 differs from the saved one."
   (let ((key (cons (yc-project-root project) 'layers-checked)))
-    (unless (gethash key yc--memory)
+    (if (gethash key yc--memory)
+        (progn (yc--log "layers of %s were checked earlier in this session"
+                        project)
+               nil)
       (puthash key t yc--memory)
       (message "yocto-companion: checking the layers of %s (bitbake-layers \
 show-layers)..." project)
-      (let ((layers (ignore-errors
-                      (yc--sections-layers
-                       (yc--sections
-                        (cdr (yc--call project
-                                       (yc--layers-script project))))))))
+      (yc--log "checking the layers of %s with show-layers" project)
+      (let* ((saved (yc--cache-get project 'layers))
+             (layers (condition-case err
+                         (let ((result (yc--call
+                                        project (yc--layers-script project))))
+                           (yc--log "layers script exit status: %s"
+                                    (car result))
+                           (let ((marker (yc--marker (cdr result) "error")))
+                             (when marker
+                               (yc--log "the script reported an error: %s"
+                                        marker)))
+                           (yc--sections-layers (yc--sections (cdr result))))
+                       (error
+                        (yc--log "the layers check failed: %s"
+                                 (error-message-string err))
+                        nil))))
         (message nil)
+        (yc--log-layers "saved layers" saved)
+        (yc--log "show-layers %s"
+                 (cond ((not layers) "gave no layers; the saved ones are kept")
+                       ((equal layers saved) "matches the saved layers")
+                       (t "differs from the saved layers; rebuilding")))
         (and layers
-             (not (equal layers (yc--cache-get project 'layers)))
+             (not (equal layers saved))
              (yc--cache-put project 'layers layers))))))
 
 (defun yc-recipes (project)
@@ -1266,8 +1332,11 @@ It is needed the first time, and when `bitbake-layers show-layers'
 lists other layers than the saved ones.  If bitbake-layers fails the
 saved index stays in use."
   (let ((data (yc--cache-get project 'recipes 'yc--none)))
+    (when (eq data 'yc--none)
+      (yc--log "no saved recipe index for %s" project))
     (if (not (or (eq data 'yc--none) (yc--layers-changed-p project)))
         data
+      (yc--log "running the recipes script for %s" project)
       (message "yocto-companion: listing recipes (bitbake-layers, cached \
 afterwards)...")
       (when (yc--recipes-ingest

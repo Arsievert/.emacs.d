@@ -8,7 +8,7 @@
 ;; captured from a real build (raspberrypi0-2w-64, kernel 6.12, Yocto
 ;; "wrynose") and trimmed.
 ;;
-;;   emacs --batch -Q -L .. -l yc-test.el -f ert-run-tests-batch-and-exit
+;;   emacs --batch -Q -L . -l test/yc-test.el -f ert-run-tests-batch-and-exit
 
 ;;; Code:
 
@@ -715,13 +715,7 @@ ls: noise\n")))
       (should (equal (yc-current-project t) "a"))
       ;; A removed project falls back to the current one.
       (setq yc-view-project "gone")
-      (should (equal (yc-current-project t) "b")))
-    (with-temp-buffer
-      (setq-local yc-disasm--context '(:project "a" :symbol "f"))
-      (should (equal (yc-current-project t) "a")))
-    (with-temp-buffer
-      (setq-local yc-dts--project "a")
-      (should (equal (yc-current-project t) "a")))))
+      (should (equal (yc-current-project t) "b")))))
 
 (ert-deftest yc-test-sources-not-from-root ()
   "A file:// name is looked up along FILESPATH only."
@@ -1444,6 +1438,35 @@ datum-hostname.service"
 (ert-deftest yc-test-bb-glob ()
   (should (equal (yc-bb--glob "/l/meta/linux-${PV}.inc") "/l/meta/linux-*.inc"))
   (should (equal (yc-bb--glob "/l/my layer/x.inc") "/l/my\\ layer/x.inc")))
+
+(ert-deftest yc-test-completion-table ()
+  "A completion table reports its metadata and completes its collection."
+  (let ((table (yc--completion-table '("alpha" "beta") 'category 'yc-recipe)))
+    (should (eq (completion-metadata-get (completion-metadata "" table nil)
+                                         'category)
+                'yc-recipe))
+    (should (equal (all-completions "a" table) '("alpha")))))
+
+(ert-deftest yc-test-existing-files ()
+  "Of the patterns given, the files that exist are returned in order."
+  (skip-unless (executable-find "bash"))
+  (let* ((dir (make-temp-file "yc-test-files" t))
+         (file (lambda (name) (expand-file-name name dir))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'yc--call)
+                   (lambda (_project script)
+                     (with-temp-buffer
+                       (cons (call-process "bash" nil t nil "-c" script)
+                             (buffer-string))))))
+          (dolist (name '("a.inc" "b c.inc"))
+            (write-region "" nil (funcall file name) nil 'silent))
+          (should (equal (yc--existing-files
+                          "t" (list (yc--q (funcall file "b c.inc"))
+                                    (yc--q (funcall file "missing"))
+                                    (concat (yc--q dir) "/a*")))
+                         (list (funcall file "b c.inc")
+                               (funcall file "a.inc")))))
+      (delete-directory dir t))))
 
 (provide 'yc-test)
 ;;; yc-test.el ends here

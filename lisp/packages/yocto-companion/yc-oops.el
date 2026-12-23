@@ -247,8 +247,6 @@ TARGET is the output of `cat /sys/module/MODULE/srcversion' or of
 
 ;;;; Frame commands
 
-(autoload 'yc-disasm--run "yc-disasm")
-
 ;;;###autoload
 (defun yc-oops-goto-source (frame)
   "Visit the source line of stack FRAME (the one at point)."

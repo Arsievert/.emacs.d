@@ -49,10 +49,6 @@
   "Cached discovery data for PROJECT, or nil.  Never discovers."
   (and project (yc--cache-get project 'vars)))
 
-(defun yc-menu--var (project name)
-  (or (cdr (assoc name (yc--prop project :vars)))
-      (cdr (assoc name (plist-get (yc-menu--vars project) :vars)))))
-
 (defun yc-menu--tool-p (project tool)
   "Non-nil if TOOL is known to exist for PROJECT, or nothing is known yet."
   (let ((data (yc-menu--vars project)))
@@ -64,9 +60,7 @@
   "Return `yes', `no' or nil (unknown) for PROJECT's kernel debug info."
   (let ((config (and project (yc--cache-get project 'config))))
     (cond ((null config) nil)
-          ((and (equal (cdr (assoc "CONFIG_DEBUG_INFO" config)) "y")
-                (not (equal (cdr (assoc "CONFIG_DEBUG_INFO_NONE" config)) "y")))
-           'yes)
+          ((yc--debug-info-p config) 'yes)
           (t 'no))))
 
 (defun yc-menu--at-point ()
@@ -117,10 +111,10 @@
         "\n"
         (string-join
          (delq nil
-               (list (yc-menu--var project "MACHINE")
+               (list (yc--cached-var project "MACHINE")
                      (format "%s %s"
-                             (or (yc-menu--var project "PN") "kernel")
-                             (or (yc-menu--var project "KERNEL_VERSION") "?"))
+                             (or (yc--cached-var project "PN") "kernel")
+                             (or (yc--cached-var project "KERNEL_VERSION") "?"))
                      (and indexed (format "%d modules" (length modules)))
                      (pcase (yc-menu--debug-info project)
                        ('yes "debug info")

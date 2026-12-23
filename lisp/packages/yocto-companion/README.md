@@ -224,7 +224,11 @@ their candidates, so the same actions work in the minibuffer.
 
 | File                  | Contents                                                  |
 |-----------------------|-----------------------------------------------------------|
-| `yocto-companion.el`  | Project registry, discovery, local cache, process helpers. |
+| `yocto-companion.el`  | Loads the base files; refresh, project summary, command map. |
+| `yc-core.el`          | Project registry, remote commands, local cache, discovery. |
+| `yc-kernel.el`        | Kernel indexes (modules, config, symbols) and debug-info paths. |
+| `yc-layers.el`        | The layers and the recipes in them.                       |
+| `yc-view.el`          | `yc-view-mode`, the read-only buffers of links.           |
 | `yc-nav.el`           | Recipes, work directories, logs, config, symbols, device tree. |
 | `yc-recipe.el`        | A recipe as bitbake sees it: variable history, tasks, sources, overview; layers; task signatures. |
 | `yc-image.el`         | The image index: file provenance, why a package is installed, systemd units. |

@@ -36,24 +36,7 @@
 
 (require 'yocto-companion)
 
-;;;; Grep helper
-
-(defun yc-nav--parse-grep (output)
-  "Parse grep -n style OUTPUT into a list of (FILE LINE TEXT).
-Only lines with an absolute path count."
-  (let (hits)
-    (dolist (line (split-string output "\n" t))
-      (when (string-match "\\`\\(/[^:\n]+\\):\\([0-9]+\\):\\(.*\\)\\'" line)
-        (push (list (match-string 1 line)
-                    (string-to-number (match-string 2 line))
-                    (string-trim (match-string 3 line)))
-              hits)))
-    (nreverse hits)))
-
-(defun yc-nav--grep (project script)
-  "Run SCRIPT for PROJECT and return its hits as a list of (FILE LINE TEXT).
-SCRIPT must print grep -n style lines with absolute remote paths."
-  (yc-nav--parse-grep (cdr (yc--call project script))))
+;;;; Choosing among hits
 
 (defun yc-nav--choose (project hits prompt)
   "Visit one of HITS, lists of (FILE LINE TEXT), asking with PROMPT if many."
@@ -83,20 +66,11 @@ SCRIPT must print grep -n style lines with absolute remote paths."
 
 (defvar yc-config-history nil)
 
-(defun yc--config-table (project)
-  (yc--table project 'config-table 'config #'car))
-
 (defun yc-config-at-point ()
   "Return the CONFIG_ name at point, or nil."
   (let ((symbol (thing-at-point 'symbol t)))
     (when (and symbol (string-match "CONFIG_[A-Za-z0-9_]+" symbol))
       (match-string 0 symbol))))
-
-(defun yc-config-value (project name)
-  "Value of config option NAME in PROJECT's built .config.
-\"n\" means the file says \"is not set\"; nil means it does not mention
-the option at all."
-  (cdr (gethash name (yc--config-table project))))
 
 (defun yc-read-config (project &optional prompt)
   "Read a CONFIG_ name for PROJECT, defaulting to the one at point."
@@ -104,15 +78,13 @@ the option at all."
          (default (yc-config-at-point)))
     (completing-read
      (format-prompt (or prompt "Config option") default)
-     (lambda (string pred action)
-       (if (eq action 'metadata)
-           `(metadata
-             (category . yc-config)
-             (annotation-function
-              . ,(lambda (name)
-                   (let ((v (cdr (gethash name table))))
-                     (and v (concat "  " v))))))
-         (complete-with-action action table string pred)))
+     (yc--completion-table
+      table
+      'category 'yc-config
+      'annotation-function
+      (lambda (name)
+        (let ((v (cdr (gethash name table))))
+          (and v (concat "  " v)))))
      nil nil nil 'yc-config-history default)))
 
 (defun yc-nav--config-name (name)
@@ -141,7 +113,7 @@ its dependencies are unmet)")
   (interactive (list (yc-read-config (yc-current-project) "Kconfig entry for")))
   (let* ((project (yc-current-project))
          (bare (string-remove-prefix "CONFIG_" name))
-         (hits (yc-nav--grep
+         (hits (yc--grep
                 project
                 (format "grep -rnE --include='Kconfig*' %s %s 2>/dev/null"
                         (yc--q (format "^[[:space:]]*(menu)?config[[:space:]]+%s[[:space:]]*$"
@@ -166,7 +138,7 @@ Searches .cfg fragments, defconfigs and recipes in every layer."
                  (unless layers
                    (user-error "The layers are unknown (bitbake-layers \
 failed); set BBLAYERS in the project's :vars"))
-                 (yc-nav--grep
+                 (yc--grep
                   project
                   (format "grep -RnE --include='*.cfg' --include='*defconfig*' \
 --include='*.bb' --include='*.bbappend' --include='*.inc' --include='*.scc' %s %s 2>/dev/null"
@@ -179,15 +151,6 @@ or Kconfig defaults" bare))
     (yc-nav--choose project hits (format "%s is set in: " bare))))
 
 ;;;; Symbols
-
-(defun yc--symvers-table (project)
-  (yc--table project 'symvers-table 'symvers #'car))
-
-(defun yc-symbol-module (project symbol)
-  "Module that exports SYMBOL according to Module.symvers.
-Returns \"vmlinux\", a module path such as \"drivers/usb/dwc2/dwc2\", or
-nil if SYMBOL is not exported."
-  (nth 1 (gethash symbol (yc--symvers-table project))))
 
 (defun yc-nav--read-symbol (prompt)
   (let ((default (thing-at-point 'symbol t)))
@@ -216,7 +179,7 @@ definition above it."
          (dir (cond ((equal owner "vmlinux") ksrc)
                     ((file-name-absolute-p owner) (file-name-directory owner))
                     (t (concat ksrc "/" (file-name-directory owner)))))
-         (hits (yc-nav--grep
+         (hits (yc--grep
                 project
                 (format "grep -rnE --include='*.c' --include='*.S' \
 --exclude-dir=Documentation --exclude-dir=tools --exclude-dir=samples %s %s 2>/dev/null"
@@ -267,8 +230,6 @@ definition above it."
       (pop-to-buffer-same-window (current-buffer)))))
 
 ;;;; Device tree
-
-(defvar-local yc-dts--project nil)
 
 (defvar-keymap yc-dts-mode-map
   :doc "Keymap for `yc-dts-mode'."
@@ -337,10 +298,19 @@ RET on a compatible string visits the driver that binds to it."
                (erase-buffer)
                (insert output))
              (yc-dts-mode)
-             (setq yc-dts--project project)
+             (setq yc-view-project project)
              (goto-char (point-min))
              (message nil)
              (funcall callback))))))))
+
+(defun yc-nav--forget-dts (project)
+  "Kill the decompiled device trees of PROJECT."
+  (dolist (buffer (buffer-list))
+    (when (and (eq (buffer-local-value 'major-mode buffer) 'yc-dts-mode)
+               (equal (buffer-local-value 'yc-view-project buffer) project))
+      (kill-buffer buffer))))
+
+(add-hook 'yc-refresh-functions #'yc-nav--forget-dts)
 
 ;;;###autoload
 (defun yc-dtb-decompile (dtb)
@@ -385,21 +355,16 @@ With a prefix argument, always ask which one."
   (let ((default (yc-compatible-at-point)))
     (completing-read
      (format-prompt "Compatible" default)
-     (lambda (string pred action)
-       (if (eq action 'metadata)
-           '(metadata (category . yc-compatible))
-         (complete-with-action action (car (yc--compatible-tables project))
-                               string pred)))
+     (yc--completion-table (car (yc--compatible-tables project))
+                           'category 'yc-compatible)
      nil nil nil nil default)))
 
 ;;;###autoload
 (defun yc-compatible-driver (compatible)
   "Visit the driver that binds to device tree COMPATIBLE string.
 Only drivers that were actually compiled in this build are offered."
-  (interactive (list (yc-nav--read-compatible
-                      (or (bound-and-true-p yc-dts--project)
-                          (yc-current-project)))))
-  (let* ((project (or (bound-and-true-p yc-dts--project) (yc-current-project)))
+  (interactive (list (yc-nav--read-compatible (yc-current-project))))
+  (let* ((project (yc-current-project))
          (modules (yc-compatible-modules project compatible))
          (ksrc (yc-kernel-source project))
          (kbuild (yc-kernel-build project))
@@ -422,7 +387,7 @@ Only drivers that were actually compiled in this build are offered."
                    (list ksrc)))
          (hits (progn
                  (message "Searching for \"%s\"..." compatible)
-                 (yc-nav--grep
+                 (yc--grep
                   project
                   (format "KSRC=%s; KB=%s
 grep -rnF --include='*.c' %s %s 2>/dev/null | while IFS=: read -r f l rest; do
@@ -496,7 +461,7 @@ Used as the default when the buffer does not suggest a recipe.")
 A recipe file or bbappend suggests its own recipe, a file in a work
 directory the recipe built there, and a yocto-companion view the recipe
 it shows.  PROJECT limits the fallback to a recipe of that project."
-  (or (bound-and-true-p yc-view-recipe)
+  (or yc-view-recipe
       (yc-nav--context-recipe)
       (and (or (null project) (equal (car yc-last-recipe) project))
            (cdr yc-last-recipe))))
@@ -528,11 +493,9 @@ such as foo-native have no recipe file of their own."
          (annotate (yc-nav--recipe-annotation project))
          (pn (completing-read
               (format-prompt (or prompt "Recipe") default)
-              (lambda (string pred action)
-                (if (eq action 'metadata)
-                    `(metadata (category . yc-recipe)
-                               (annotation-function . ,annotate))
-                  (complete-with-action action recipes string pred)))
+              (yc--completion-table recipes
+                                    'category 'yc-recipe
+                                    'annotation-function annotate)
               nil (not any) nil 'yc-recipe-history default)))
     (setq yc-last-recipe (cons project pn))
     pn))
@@ -553,17 +516,15 @@ such as foo-native have no recipe file of their own."
           project
           (completing-read
            "bbappend (in the order they apply): "
-           (lambda (string pred action)
-             (if (eq action 'metadata)
-                 `(metadata
-                   (display-sort-function . identity)
-                   (cycle-sort-function . identity)
-                   (annotation-function
-                    . ,(lambda (file)
-                         (let ((layer (yc-layer-of project file)))
-                           (and layer (format "  %s (priority %d)"
-                                              (nth 0 layer) (nth 2 layer)))))))
-               (complete-with-action action appends string pred)))
+           (yc--completion-table
+            appends
+            'display-sort-function #'identity
+            'cycle-sort-function #'identity
+            'annotation-function
+            (lambda (file)
+              (let ((layer (yc-layer-of project file)))
+                (and layer (format "  %s (priority %d)"
+                                   (nth 0 layer) (nth 2 layer))))))
            nil t))))))
 
 ;;;###autoload
@@ -647,12 +608,7 @@ Each element is (PN . DIRECTORIES).  One remote command per session;
   (delq nil
         (mapcar
          (lambda (p)
-           (let ((tmp (or (cdr (assoc "TMPDIR" (plist-get (cdr p) :vars)))
-                          (cdr (assoc "TMPDIR"
-                                      (plist-get
-                                       (ignore-errors
-                                         (yc--cache-get (car p) 'vars))
-                                       :vars))))))
+           (let ((tmp (ignore-errors (yc--cached-var (car p) "TMPDIR"))))
              (and tmp (concat (directory-file-name tmp) "/work/"))))
          (yc--projects))))
 
@@ -696,17 +652,13 @@ Works in recipe files and in anything under a recipe's work directory."
                              (file-name-nondirectory dir))))
          (pn (completing-read
               (format-prompt prompt default)
-              (lambda (string pred action)
-                (if (eq action 'metadata)
-                    `(metadata
-                      (category . yc-recipe)
-                      (annotation-function
-                       . ,(lambda (name)
-                            (concat "  "
-                                    (mapconcat describe
-                                               (cdr (assoc name workdirs))
-                                               ", ")))))
-                  (complete-with-action action workdirs string pred)))
+              (yc--completion-table
+               workdirs
+               'category 'yc-recipe
+               'annotation-function
+               (lambda (name)
+                 (concat "  " (mapconcat describe (cdr (assoc name workdirs))
+                                         ", "))))
               nil t nil 'yc-recipe-history default))
          (dirs (cdr (assoc pn workdirs))))
     (if (cdr dirs)
@@ -814,11 +766,9 @@ echo '@@yc-section end'"
 removed them)" pn))
     (let ((log (completing-read
                 (format "%s task log (newest first): " pn)
-                (lambda (string pred action)
-                  (if (eq action 'metadata)
-                      '(metadata (display-sort-function . identity)
-                                 (cycle-sort-function . identity))
-                    (complete-with-action action logs string pred)))
+                (yc--completion-table logs
+                                      'display-sort-function #'identity
+                                      'cycle-sort-function #'identity)
                 nil t)))
       (yc-nav--open-log
        project (concat workdir "/temp/" log)
@@ -881,9 +831,6 @@ debug info."
      (plist-get entry :name)
      #'c-mode)))
 
-(autoload 'yc-oops-frame-at-point "yc-oops")
-(autoload 'yc-oops-parse-frame "yc-oops")
-
 ;;;###autoload
 (defun yc-gdb-list (location module)
   "Run gdb in batch mode to list source at LOCATION in MODULE.
@@ -907,8 +854,6 @@ LOCATION is anything gdb's list accepts, typically `*(func+0x4c)'."
                      (yc--q gdb) (yc--q (concat "list " location))
                      (yc--q (plist-get entry :path))))
      (plist-get entry :name))))
-
-(autoload 'yc-disasm--function-at-point "yc-disasm")
 
 ;;;###autoload
 (defun yc-dyndbg (scope)

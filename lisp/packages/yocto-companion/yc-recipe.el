@@ -45,8 +45,6 @@
 (require 'compile)
 (require 'ansi-color)
 
-(declare-function yc-image-installed-p "yc-image")
-(declare-function yc-package-info "yc-image")
 (declare-function consult-grep "ext:consult")
 (defvar consult-grep-args)
 
@@ -65,12 +63,8 @@
    (yc--cache-dir project)))
 
 (defun yc-recipe--env-script (project recipe)
-  (concat
-   (yc--script-head project)
-   (yc--env-function project)
-   "yc_env >/dev/null 2>&1 || { echo '@@yc-error no bitbake environment'; exit 0; }
-cd \"$YC_ROOT\"
-bitbake -e " (yc--q recipe) " 2>&1\n"))
+  (concat (yc--bitbake-preamble project)
+          "bitbake -e " (yc--q recipe) " 2>&1\n"))
 
 (defun yc-recipe--env-clean (output recipe)
   "Return the environment in the `bitbake -e RECIPE' OUTPUT.
@@ -295,6 +289,15 @@ it says so, and nil otherwise."
                   (nth 2 entry)
                   origin)))))))
 
+(defun yc-recipe--forget (project)
+  "Kill the environment buffers of PROJECT."
+  (dolist (buffer (buffer-list))
+    (when (and (string-prefix-p " *yc-env " (buffer-name buffer))
+               (equal (buffer-local-value 'yc-view-project buffer) project))
+      (kill-buffer buffer))))
+
+(add-hook 'yc-refresh-functions #'yc-recipe--forget)
+
 ;;;; Reading recipes, variables and tasks
 
 (defvar yc-variable-history nil)
@@ -305,8 +308,7 @@ it says so, and nil otherwise."
 In a recipe file, a bbappend, a work directory or a view of a recipe,
 that is this recipe, unless a prefix argument is given.  Anywhere else,
 ask with PROMPT."
-  (let ((here (or (bound-and-true-p yc-view-recipe)
-                  (yc-nav--context-recipe))))
+  (let ((here (or yc-view-recipe (yc-nav--context-recipe))))
     (if (and here (not current-prefix-arg))
         (progn (setq yc-last-recipe (cons project here)) here)
       (yc-read-recipe project prompt t))))
@@ -338,16 +340,13 @@ The candidates are annotated with their values."
          (default (and at-point (gethash at-point index) at-point)))
     (completing-read
      (format-prompt (or prompt (format "Variable of %s" recipe)) default)
-     (lambda (string pred action)
-       (if (eq action 'metadata)
-           `(metadata
-             (category . yc-variable)
-             (annotation-function
-              . ,(lambda (name)
-                   (let ((value (yc-recipe--get buffer name)))
-                     (and value
-                          (concat "  " (yc-recipe--one-line value 90)))))))
-         (complete-with-action action index string pred)))
+     (yc--completion-table
+      index
+      'category 'yc-variable
+      'annotation-function
+      (lambda (name)
+        (let ((value (yc-recipe--get buffer name)))
+          (and value (concat "  " (yc-recipe--one-line value 90))))))
      nil t nil 'yc-variable-history default)))
 
 (defun yc-read-task (project recipe &optional prompt)
@@ -361,16 +360,14 @@ The candidates are annotated with their values."
     (completing-read
      (format-prompt (or prompt (format "Task or function of %s" recipe))
                     default)
-     (lambda (string pred action)
-       (if (eq action 'metadata)
-           `(metadata
-             (category . yc-task)
-             (group-function
-              . ,(lambda (name transform)
-                   (cond (transform name)
-                         ((string-prefix-p "do_" name) "Tasks")
-                         (t "Functions")))))
-         (complete-with-action action names string pred)))
+     (yc--completion-table
+      names
+      'category 'yc-task
+      'group-function
+      (lambda (name transform)
+        (cond (transform name)
+              ((string-prefix-p "do_" name) "Tasks")
+              (t "Functions"))))
      nil t nil 'yc-task-history default)))
 
 ;;;; Drawing
@@ -559,21 +556,6 @@ argument asks.  The first use for a recipe runs `bitbake -e'."
 (defvar-local yc-recipe--env-files nil
   "The files bitbake read for the recipe of this environment buffer.")
 
-(defun yc-recipe--existing (project files)
-  "Return those of remote FILES that exist, in order."
-  (let (found)
-    (dolist (batch (seq-partition files 300))
-      (setq found
-            (nconc found
-                   (split-string
-                    (cdr (yc--call
-                          project
-                          (format "for f in \\\n%s\ndo [ -f \"$f\" ] && \
-echo \"$f\"; done"
-                                  (yc--q-lines batch))))
-                    "\n" t))))
-    found))
-
 (defun yc-recipe--included (project buffer)
   "Every file bitbake read for the recipe of environment BUFFER, in order.
 BBINCLUDED also lists paths bitbake tried that do not exist.  One
@@ -581,11 +563,12 @@ remote command per session filters those out."
   (with-current-buffer buffer
     (or yc-recipe--env-files
         (setq yc-recipe--env-files
-              (yc-recipe--existing
+              (yc--existing-files
                project
-               (delete-dups
-                (split-string (or (yc-recipe--get buffer "BBINCLUDED")
-                                  ""))))))))
+               (mapcar #'yc--q
+                       (delete-dups
+                        (split-string (or (yc-recipe--get buffer "BBINCLUDED")
+                                          "")))))))))
 
 (defun yc-recipe--grep-files (project files regexp)
   "Search remote FILES for extended REGEXP.
@@ -594,7 +577,7 @@ Return the hits as lists of (FILE LINE TEXT), in the order of FILES."
     (dolist (batch (seq-partition files 300))
       (setq hits
             (nconc hits
-                   (yc-nav--grep
+                   (yc--grep
                     project
                     (format "grep -nHE -- %s \\\n%s 2>/dev/null"
                             (yc--q regexp) (yc--q-lines batch))))))
@@ -637,17 +620,6 @@ conditional on."
                   (t "definition"))
             overrides)))
    (t (list "mention"))))
-
-(defun yc-recipe--fontify (text mode)
-  "Return TEXT with the faces MODE would give it."
-  (with-temp-buffer
-    (insert text)
-    ;; Silence `sh-mode's message about its indentation setup.
-    (let ((inhibit-message t)
-          (message-log-max nil))
-      (delay-mode-hooks (funcall mode))
-      (font-lock-ensure))
-    (buffer-string)))
 
 (defun yc-recipe--draw-task (project recipe task &optional refresh)
   (let* ((buffer (yc-recipe-env-buffer project recipe refresh))
@@ -719,7 +691,7 @@ conditional on."
           (yc-insert-file-link project (car (nth 2 body)) (cdr (nth 2 body)))
           (insert "\n"))
         (insert "\n"
-                (yc-recipe--fontify (car body)
+                (yc-fontify (car body)
                                     (if (nth 1 body) #'python-mode #'sh-mode))
                 "\n")))))
 
@@ -913,6 +885,16 @@ echo '@@yc-section logs'
 ls -t \"$T\" 2>/dev/null | grep -E '^log\\.do_[A-Za-z0-9_]+$'
 echo '@@yc-section end'\n")))
 
+(defun yc-recipe--insert-layer-file (project file)
+  "Insert a line linking to FILE, with its layer and the layer's priority."
+  (insert "    ")
+  (yc-insert-file-link project file)
+  (let ((layer (yc-layer-of project file)))
+    (when layer
+      (insert (format "  %s (priority %d)"
+                      (yc-layer-tag project file) (nth 2 layer)))))
+  (insert "\n"))
+
 (defun yc-recipe--draw-info (project recipe &optional refresh)
   (let* ((buffer (yc-recipe-env-buffer project recipe refresh))
          (get (lambda (name) (yc-recipe--get buffer name)))
@@ -946,13 +928,7 @@ echo '@@yc-section end'\n")))
 
       (yc-insert-heading "Recipe")
       (when file
-        (insert "    ")
-        (yc-insert-file-link project file)
-        (let ((layer (yc-layer-of project file)))
-          (when layer
-            (insert (format "  %s (priority %d)"
-                            (yc-layer-tag project file) (nth 2 layer)))))
-        (insert "\n"))
+        (yc-recipe--insert-layer-file project file))
       (pcase-dolist (`(,title ,list)
                      `(("bbappends, in the order they apply" ,appends)
                        ("Included files" ,includes)
@@ -961,13 +937,7 @@ echo '@@yc-section end'\n")))
           (insert "\n")
           (yc-insert-heading title)
           (dolist (f list)
-            (insert "    ")
-            (yc-insert-file-link project f)
-            (let ((layer (yc-layer-of project f)))
-              (when layer
-                (insert (format "  %s (priority %d)"
-                                (yc-layer-tag project f) (nth 2 layer)))))
-            (insert "\n"))))
+            (yc-recipe--insert-layer-file project f))))
       (when (and file (null appends))
         (insert (propertize "\n    No bbappends apply to this recipe.\n"
                             'face 'shadow)))
@@ -994,7 +964,7 @@ echo '@@yc-section end'\n")))
               (insert (make-string (max 1 (- 26 (length name))) ?\s)
                       (yc-recipe--one-line value 100) "\n")))))
 
-      (let ((tasks (yc-nav--parse-grep
+      (let ((tasks (yc--parse-grep
                     (or (cdr (assoc "tasks" sections)) ""))))
         (when tasks
           (insert "\n")
@@ -1162,11 +1132,6 @@ higher priority; the other copy is silently ignored."
                     (format " (%s)" (cadr other))))
           (insert "\n"))))))
 
-(defconst yc-layers--globs
-  '("*.bb" "*.bbappend" "*.bbclass" "*.inc" "*.conf" "*.cfg" "*.scc" "*.wks"
-    "*.wks.in")
-  "The files in a layer that are metadata rather than payload.")
-
 ;;;###autoload
 (defun yc-layers-grep (pattern &optional everything)
   "Search the metadata of every layer for PATTERN.
@@ -1211,12 +1176,7 @@ metadata: scripts, unit files and patches too."
                                   (file-relative-name layer parent))
                                 layers)
                         pattern))
-      (let ((hits (yc-nav--grep
-                   project
-                   (format "grep -RnE --exclude-dir=.git %s -- %s %s 2>/dev/null"
-                           (mapconcat #'yc--q includes " ")
-                           (yc--q pattern)
-                           (concat "\\\n" (yc--q-lines layers))))))
+      (let ((hits (yc-layers--grep project pattern everything)))
         (unless hits (user-error "Nothing in the layers matches %s" pattern))
         (yc-show-hits project hits)))))
 

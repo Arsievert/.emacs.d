@@ -48,8 +48,6 @@
 (require 'yc-recipe)
 (require 'xref)
 
-(declare-function yc-image--pkgdata-recipe "yc-image")
-
 ;;;; What is at point
 
 (defun yc-bb--token ()
@@ -94,15 +92,6 @@ Return (KIND . NAME), where KIND is one of `source', `class', `file',
   (or (yc--buffer-project)
       (user-error "This file is not in the layers of a yocto-companion project")))
 
-(defun yc-bb--existing (project patterns)
-  "Return the remote files that match shell PATTERNS, in order.
-PATTERNS are already quoted for the shell where they need to be."
-  (split-string
-   (cdr (yc--call project
-                  (format "for f in \\\n%s\ndo [ -f \"$f\" ] && echo \"$f\"; done"
-                          (string-join patterns " \\\n"))))
-   "\n" t))
-
 (defun yc-bb--glob (path)
   "Quote PATH for the shell, turning each ${...} into a wildcard."
   (mapconcat #'yc--q (split-string path "\\${[^}]*}") "*"))
@@ -110,7 +99,7 @@ PATTERNS are already quoted for the shell where they need to be."
 (defun yc-bb--class (project name)
   "Locate class NAME in the layers of PROJECT, as hits."
   (mapcar (lambda (file) (list file 1 (format "class %s" name)))
-          (yc-bb--existing
+          (yc--existing-files
            project
            (cl-loop for layer in (mapcar #'cadr (yc-layers project))
                     nconc (cl-loop for dir in '("classes-recipe"
@@ -131,7 +120,7 @@ bitbake looks next to the including file and then along BBPATH."
                                   (yc-layers project))))))
     (mapcar (lambda (file) (list file 1 path))
             (delete-dups
-             (yc-bb--existing
+             (yc--existing-files
               project
               (mapcar (lambda (base) (yc-bb--glob (concat base path)))
                       bases))))))
@@ -162,16 +151,6 @@ bitbake looks next to the including file and then along BBPATH."
                 (setq first nil)))
             paths)))
 
-(defun yc-bb--layers-grep (project regexp)
-  "Search the metadata of PROJECT's layers for extended REGEXP, as hits."
-  (yc-nav--grep
-   project
-   (format "grep -RnE --exclude-dir=.git %s -- %s %s 2>/dev/null"
-           (mapconcat (lambda (g) (yc--q (concat "--include=" g)))
-                      yc-layers--globs " ")
-           (yc--q regexp)
-           (concat "\\\n" (yc--q-lines (mapcar #'cadr (yc-layers project)))))))
-
 (defun yc-bb--variable (project name)
   "Locate what sets variable NAME, as hits.
 With a current recipe that is its history; without one, every
@@ -179,7 +158,7 @@ assignment in the layers."
   (let ((recipe (yc-context-recipe project)))
     (or (and recipe
              (yc-recipe-var-locations project recipe name))
-        (yc-bb--layers-grep
+        (yc-layers--grep
          project
          (format "^[ \t]*(export +)?%s(:[^ =\\[]+)*(\\[[^]]+\\])? *(\\?\\?|[?:+.])?=[+.]?"
                  (regexp-quote name))))))
@@ -188,7 +167,7 @@ assignment in the layers."
   "Locate the pieces of task or function NAME, as hits."
   (let ((recipe (yc-context-recipe project)))
     (or (and recipe (yc-recipe-task-locations project recipe name))
-        (yc-bb--layers-grep project (yc-recipe--task-regexp name)))))
+        (yc-layers--grep project (yc-recipe--task-regexp name)))))
 
 (defun yc-bb--name (project name)
   "Locate the recipe that NAME, a recipe or a package, comes from, as hits."
@@ -254,7 +233,7 @@ assignment in the layers."
         (name (substring-no-properties identifier)))
     (yc-xref-items
      project
-     (yc-bb--layers-grep
+     (yc-layers--grep
       project
       (format "(^|[^A-Za-z0-9_-])%s([^A-Za-z0-9_-]|$)" (regexp-quote name))))))
 

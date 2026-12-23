@@ -41,13 +41,6 @@
 (require 'yocto-companion)
 (require 'yc-nav)
 
-(declare-function yc-recipe-var "yc-recipe")
-(declare-function yc-recipe-task "yc-recipe")
-(declare-function yc-recipe-info "yc-recipe")
-(declare-function yc-recipe-sources "yc-recipe")
-(declare-function yc-recipe--fontify "yc-recipe")
-(declare-function yc-layers-grep "yc-recipe")
-
 ;;;; Which image
 
 (defun yc-image--parse-list (text)
@@ -99,13 +92,17 @@ rootfs under %s/work" project (yc-var project "TMPDIR"))))
 
 ;;;; The index
 
+(defun yc-image--pkgdata-dir (project)
+  "The pkgdata directory of PROJECT's machine."
+  (or (yc-var project "PKGDATA_DIR")
+      (format "%s/pkgdata/%s" (yc--need-var project "TMPDIR")
+              (yc-var project "MACHINE"))))
+
 (defun yc-image--script (project image workdir)
   (concat
    (format "W=%s\nP=%s\nD=%s\nIMG=%s\nM=%s\n"
            (yc--q workdir)
-           (yc--q (or (yc-var project "PKGDATA_DIR")
-                      (format "%s/pkgdata/%s" (yc--need-var project "TMPDIR")
-                              (yc-var project "MACHINE"))))
+           (yc--q (yc-image--pkgdata-dir project))
            (yc--q (or (yc-var project "DEPLOY_DIR_IMAGE") ""))
            (yc--q image)
            (yc--q (or (yc-var project "MACHINE") "")))
@@ -329,6 +326,26 @@ the shortest chain from each root is returned, shortest first."
 (defun yc-image--package-recipe (tables name)
   (plist-get (cdr (gethash name (plist-get tables :package))) :pn))
 
+(defun yc-image--package-pkg (tables name)
+  "The name the recipe gives package NAME, before any rename on install."
+  (or (plist-get (cdr (gethash name (plist-get tables :package))) :pkg)
+      name))
+
+(defun yc-image--postinst-mentions (index text)
+  "The packages of INDEX whose postinst script mentions TEXT."
+  (cl-remove-if-not (lambda (p)
+                      (let ((script (plist-get (cdr p) :postinst)))
+                        (and script (string-search text script))))
+                    (plist-get index :packages)))
+
+(defun yc-image--redraw (project index function)
+  "Return a redraw function for a view of the image of INDEX.
+It calls FUNCTION; asked to fetch again, it drops the saved index first."
+  (lambda (again)
+    (when again
+      (yc--cache-drop project (yc-image--kind (plist-get index :image))))
+    (funcall function)))
+
 (defun yc-read-package (project &optional prompt)
   "Read the name of a package installed in the current image of PROJECT."
   (let* ((index (yc-image-index project))
@@ -341,18 +358,16 @@ the shortest chain from each root is returned, shortest first."
      (format-prompt (or prompt (format "Package in %s"
                                        (plist-get index :image)))
                     default)
-     (lambda (string pred action)
-       (if (eq action 'metadata)
-           `(metadata
-             (category . yc-package)
-             (annotation-function
-              . ,(lambda (name)
-                   (let ((p (cdr (assoc name packages))))
-                     (and p (format "  %-22s %-24s %s"
-                                    (or (plist-get p :version) "")
-                                    (or (plist-get p :pn) "")
-                                    (or (plist-get p :summary) "")))))))
-         (complete-with-action action packages string pred)))
+     (yc--completion-table
+      packages
+      'category 'yc-package
+      'annotation-function
+      (lambda (name)
+        (let ((p (cdr (assoc name packages))))
+          (and p (format "  %-22s %-24s %s"
+                         (or (plist-get p :version) "")
+                         (or (plist-get p :pn) "")
+                         (or (plist-get p :summary) ""))))))
      nil nil nil 'yc-package-history default)))
 
 (defun yc-image--path-at-point ()
@@ -379,21 +394,18 @@ of a file name to search for in every built package."
     (completing-read
      (format-prompt (or prompt (format "File in %s" (plist-get index :image)))
                     default)
-     (lambda (string pred action)
-       (if (eq action 'metadata)
-           `(metadata
-             (category . yc-image-file)
-             (annotation-function
-              . ,(lambda (path)
-                   (let ((owner (gethash path (plist-get tables :owner)))
-                         (link (gethash path links)))
-                     (concat
-                      (if (stringp link) (format "  -> %s" link) "")
-                      (if owner
-                          (format "  %s (%s)" owner
-                                  (yc-image--package-recipe tables owner))
-                        ""))))))
-         (complete-with-action action links string pred)))
+     (yc--completion-table
+      links
+      'category 'yc-image-file
+      'annotation-function
+      (lambda (path)
+        (let ((owner (gethash path (plist-get tables :owner)))
+              (link (gethash path links)))
+          (concat (if (stringp link) (format "  -> %s" link) "")
+                  (if owner
+                      (format "  %s (%s)" owner
+                              (yc-image--package-recipe tables owner))
+                    "")))))
      nil nil nil 'yc-image-file-history default)))
 
 (defconst yc-unit--regexp
@@ -486,18 +498,16 @@ non-nil if a link to /dev/null hides it."
     (completing-read
      (format-prompt (or prompt (format "Unit in %s" (plist-get index :image)))
                     default)
-     (lambda (string pred action)
-       (if (eq action 'metadata)
-           `(metadata
-             (category . yc-unit)
-             (annotation-function
-              . ,(lambda (unit)
-                   (let* ((state (yc-unit--state index unit))
-                          (owner (gethash (car (car (plist-get state :files)))
-                                          (plist-get tables :owner))))
-                     (format "  %-26s %s" (or owner "")
-                             (yc-unit--summary index unit))))))
-         (complete-with-action action units string pred)))
+     (yc--completion-table
+      units
+      'category 'yc-unit
+      'annotation-function
+      (lambda (unit)
+        (let* ((state (yc-unit--state index unit))
+               (owner (gethash (car (car (plist-get state :files)))
+                               (plist-get tables :owner))))
+          (format "  %-26s %s" (or owner "")
+                  (yc-unit--summary index unit)))))
      nil t nil 'yc-unit-history default)))
 
 ;;;; Drawing what is known about a file
@@ -565,7 +575,7 @@ echo '@@yc-section end'\n"
                                    (yc-image--mentions-script dirs name))))))
              (named (split-string (or (cdr (assoc "named" sections)) "")
                                   "\n" t))
-             (mentions (yc-nav--parse-grep
+             (mentions (yc--parse-grep
                         (or (cdr (assoc "mentions" sections)) ""))))
         (when (car entry)
           (insert "    recipe    ")
@@ -608,11 +618,7 @@ of the upstream source's own install step.\n"
                           "Where the recipe's source files come from")
         (insert "   ")
         (let ((variable (concat "FILES:"
-                                (or (plist-get
-                                     (cdr (gethash owner
-                                                   (plist-get tables :package)))
-                                     :pkg)
-                                    owner))))
+                                (yc-image--package-pkg tables owner))))
           (yc-insert-button variable
                             (lambda () (yc-recipe-var recipe variable))
                             "Why the file is in this package"))
@@ -631,11 +637,7 @@ ROOTFS_POSTPROCESS_COMMAND.\n")
                             (yc-image--join (file-name-directory path) link))))
              (target-owner (and target
                                 (gethash target (plist-get tables :owner))))
-             (scripts (cl-remove-if-not
-                       (lambda (p)
-                         (let ((s (plist-get (cdr p) :postinst)))
-                           (and s (string-search name s))))
-                       (plist-get index :packages))))
+             (scripts (yc-image--postinst-mentions index name)))
         (when target-owner
           (insert "\n    It is a link to " target ", from ")
           (yc-image--insert-package tables target-owner)
@@ -683,10 +685,7 @@ FNR == 1 { pn = \"\" }
 /^PN: / { pn = $2 }
 /^FILES_INFO/ && index($0, n) { print FILENAME \"\\t\" pn; nextfile }' * \
 2>/dev/null | head -200"
-                           (yc--q (or (yc-var project "PKGDATA_DIR")
-                                      (format "%s/pkgdata/%s"
-                                              (yc--need-var project "TMPDIR")
-                                              (yc-var project "MACHINE"))))
+                           (yc--q (yc-image--pkgdata-dir project))
                            (yc--q (if (string-prefix-p "/" name)
                                       (format "\"%s\"" name)
                                     name)))))))
@@ -718,12 +717,8 @@ is searched for it."
       (setq yc-view-recipe
             (yc-image--package-recipe
              tables (gethash path (plist-get tables :owner)))
-            yc-view-redraw (lambda (again)
-                             (when again
-                               (yc--cache-drop project
-                                               (yc-image--kind
-                                                (plist-get index :image))))
-                             (yc-whence path)))
+            yc-view-redraw (yc-image--redraw project index
+                                             (lambda () (yc-whence path))))
       (yc-image--insert-title index path)
       (cond
        (link
@@ -818,11 +813,9 @@ the image asks for depends on it"
           (recipe (plist-get entry :pn)))
       (yc-with-view "*yc-package*" project
         (setq yc-view-recipe recipe
-              yc-view-redraw (lambda (again)
-                               (when again
-                                 (yc--cache-drop project
-                                                 (yc-image--kind image)))
-                               (yc-package-info package)))
+              yc-view-redraw (yc-image--redraw
+                              project index
+                              (lambda () (yc-package-info package))))
         (yc-image--insert-title
          index (format "%s %s" name (or (plist-get entry :version) "")))
         (when (plist-get entry :summary)
@@ -924,7 +917,7 @@ install)" 'face 'warning)))
         (when (plist-get entry :postinst)
           (insert "\n")
           (yc-insert-heading "postinst script (runs when the rootfs is built)")
-          (insert (yc-recipe--fontify (plist-get entry :postinst) #'sh-mode)
+          (insert (yc-fontify (plist-get entry :postinst) #'sh-mode)
                   "\n"))))))
 
 (defun yc-image--pkgdata-recipe (project package)
@@ -933,10 +926,7 @@ install)" 'face 'warning)))
               (cdr (yc--call
                     project
                     (format "sed -n 's/^PN: //p' %s/runtime/%s 2>/dev/null"
-                            (yc--q (or (yc-var project "PKGDATA_DIR")
-                                       (format "%s/pkgdata/%s"
-                                               (yc--need-var project "TMPDIR")
-                                               (yc-var project "MACHINE"))))
+                            (yc--q (yc-image--pkgdata-dir project))
                             (yc--q package)))))))
     (and (not (string-empty-p out)) out)))
 
@@ -977,7 +967,7 @@ echo '@@yc-section text'\n"
     (nreverse result)))
 
 (defun yc-unit--fontify (text)
-  (yc-recipe--fontify text (if (fboundp 'systemd-mode)
+  (yc-fontify text (if (fboundp 'systemd-mode)
                                'systemd-mode
                              #'conf-unix-mode)))
 
@@ -986,11 +976,7 @@ echo '@@yc-section text'\n"
 If no package does, name the postinst scripts that mention UNIT (they
 are what enables a unit), or offer to search the layers."
   (let ((owner (gethash path (plist-get tables :owner)))
-        (scripts (cl-remove-if-not
-                  (lambda (p)
-                    (let ((s (plist-get (cdr p) :postinst)))
-                      (and s (string-search unit s))))
-                  (plist-get index :packages))))
+        (scripts (yc-image--postinst-mentions index unit)))
     (cond
      (owner (yc-image--insert-package tables owner))
      (scripts
@@ -1032,10 +1018,10 @@ where the recipe gets the file from."
          (owner (and main (gethash main (plist-get tables :owner))))
          (recipe (and owner (yc-image--package-recipe tables owner)))
          (own (append (mapcar #'car files) (plist-get state :dropins)))
-         (presets (yc-nav--parse-grep (or (cdr (assoc "presets" sections)) "")))
+         (presets (yc--parse-grep (or (cdr (assoc "presets" sections)) "")))
          (refs (cl-remove-if
                 (lambda (hit) (member (funcall strip (nth 0 hit)) own))
-                (yc-nav--parse-grep (or (cdr (assoc "refs" sections)) ""))))
+                (yc--parse-grep (or (cdr (assoc "refs" sections)) ""))))
          (install (and main
                        (string-match-p "^\\[Install\\]"
                                        (or (cdr (assoc main texts)) "")))))
@@ -1044,12 +1030,8 @@ where the recipe gets the file from."
                   (plist-get index :image)))
     (yc-with-view "*yc-unit*" project
       (setq yc-view-recipe recipe
-            yc-view-redraw (lambda (again)
-                             (when again
-                               (yc--cache-drop project
-                                               (yc-image--kind
-                                                (plist-get index :image))))
-                             (yc-unit unit)))
+            yc-view-redraw (yc-image--redraw project index
+                                             (lambda () (yc-unit unit))))
       (yc-image--insert-title index unit)
 
       (yc-insert-heading "Unit file")
@@ -1111,12 +1093,7 @@ another unit or an event pulls it in\n")))
         (insert "\n    ")
         (dolist (variable (list "SYSTEMD_AUTO_ENABLE"
                                 (concat "SYSTEMD_SERVICE:"
-                                        (or (plist-get
-                                             (cdr (gethash
-                                                   owner
-                                                   (plist-get tables :package)))
-                                             :pkg)
-                                            owner))
+                                        (yc-image--package-pkg tables owner))
                                 "SYSTEMD_PACKAGES"))
           (yc-insert-button variable
                             (lambda () (yc-recipe-var recipe variable))

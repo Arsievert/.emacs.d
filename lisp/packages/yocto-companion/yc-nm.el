@@ -41,9 +41,6 @@
 (require 'yocto-companion)
 (require 'yc-nav)
 
-(declare-function yc-disassemble "yc-disasm")
-(declare-function yc-disassemble-symbol "yc-disasm")
-
 (defvar-local yc-nm--context nil
   "Plist describing what this symbol table shows.
 Its keys are :project, :module (a name) and :regexp.")
@@ -189,7 +186,8 @@ REGEXP, if non-nil, keeps the symbols whose name matches it."
                      16 8)))
       (with-current-buffer buffer
         (yc-nm-mode)
-        (setq yc-nm--context
+        (setq yc-view-project project
+              yc-nm--context
               (list :project project :module name :regexp regexp))
         (setq mode-line-process
               (concat " " name (and regexp (format " /%s/" regexp))))
@@ -374,7 +372,8 @@ LICENSE is the module's MODULE_LICENSE, or nil if it declares none."
     (let ((buffer (get-buffer-create (format "*yc-imports %s*" name))))
       (with-current-buffer buffer
         (yc-imports-mode)
-        (setq yc-imports--context (list :project project :module name))
+        (setq yc-view-project project
+              yc-imports--context (list :project project :module name))
         (setq mode-line-process
               (format " %s (%s)" name (or license "no license")))
         (setq tabulated-list-entries

@@ -286,7 +286,8 @@ SUFFIX is matched against the end of the source path."
                       symbols)))
             (replace-match "" t t)))
         (yc-disasm-mode)
-        (setq yc-disasm--context
+        (setq yc-view-project project
+              yc-disasm--context
               (append (list :project project :module module :symbol symbol)
                       context))
         ;; Describe the listing in the header line, not in the text.
@@ -475,8 +476,7 @@ cc-mode's own guess fails on macros such as noinline and __init."
   (interactive (list (or (thing-at-point 'symbol t)
                          (read-string "Function: "))))
   (let* ((project (yc-current-project))
-         (owner (and (fboundp 'yc-symbol-module)
-                     (yc-symbol-module project symbol)))
+         (owner (yc-symbol-module project symbol))
          (module (if (and owner (not (equal owner "vmlinux")))
                      (file-name-nondirectory owner)
                    "vmlinux")))

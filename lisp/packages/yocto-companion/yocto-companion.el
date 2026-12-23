@@ -1591,6 +1591,8 @@ CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT (a .cfg fragment) and rebuild")))
   "s" 'yc-symbol-owner
   "." 'yc-symbol-definition
   "n" 'yc-module-info
+  "x" 'yc-nm
+  "U" 'yc-module-imports
   "t" 'yc-dtb-decompile
   "b" 'yc-compatible-driver
   "R" 'yc-module-recipe
@@ -1644,6 +1646,8 @@ CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT (a .cfg fragment) and rebuild")))
 (autoload 'yc-symbol-module "yc-nav")
 (autoload 'yc-disassemble-module "yc-disasm" nil t)
 (autoload 'yc-disassemble-symbol "yc-disasm" nil t)
+(autoload 'yc-nm "yc-nm" nil t)
+(autoload 'yc-module-imports "yc-nm" nil t)
 (autoload 'yc-struct-layout "yc-nav" nil t)
 (autoload 'yc-gdb-list "yc-nav" nil t)
 (autoload 'yc-dyndbg "yc-nav" nil t)

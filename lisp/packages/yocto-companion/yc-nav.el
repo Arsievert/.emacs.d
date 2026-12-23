@@ -168,7 +168,7 @@ Searches .cfg fragments, defconfigs and recipes in every layer."
 failed); set BBLAYERS in the project's :vars"))
                  (yc-nav--grep
                   project
-                  (format "grep -rnE --include='*.cfg' --include='*defconfig*' \
+                  (format "grep -RnE --include='*.cfg' --include='*defconfig*' \
 --include='*.bb' --include='*.bbappend' --include='*.inc' --include='*.scc' %s %s 2>/dev/null"
                           (yc--q (format "(CONFIG_|kernel_configure_variable[[:space:]]+)%s([^A-Za-z0-9_]|$)"
                                          bare))

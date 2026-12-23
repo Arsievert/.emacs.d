@@ -303,6 +303,8 @@
   "RET" #'yc-disassemble-module
   "d"   #'yc-disassemble-module
   "n"   #'yc-module-info
+  "s"   #'yc-nm
+  "u"   #'yc-module-imports
   "r"   #'yc-module-recipe
   "a"   #'yc-module-bbappends
   "l"   #'yc-module-compile-log

@@ -1205,7 +1205,7 @@ metadata: scripts, unit files and patches too."
                 (concat (file-remote-p (yc-project-root project)) parent))
                (consult-grep-args
                 (append (ensure-list consult-grep-args)
-                        '("--exclude-dir=.git")
+                        '("-R" "--exclude-dir=.git")
                         includes)))
           (consult-grep (mapcar (lambda (layer)
                                   (file-relative-name layer parent))
@@ -1213,7 +1213,7 @@ metadata: scripts, unit files and patches too."
                         pattern))
       (let ((hits (yc-nav--grep
                    project
-                   (format "grep -rnE --exclude-dir=.git %s -- %s %s 2>/dev/null"
+                   (format "grep -RnE --exclude-dir=.git %s -- %s %s 2>/dev/null"
                            (mapconcat #'yc--q includes " ")
                            (yc--q pattern)
                            (concat "\\\n" (yc--q-lines layers))))))

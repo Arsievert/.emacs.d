@@ -192,6 +192,8 @@
     ("s" "Who exports symbol" yc-symbol-owner)
     ("." "Definition of export" yc-symbol-definition)
     ("n" "Module info" yc-module-info)
+    ("x" "Symbol table (nm)" yc-nm)
+    ("U" "Symbols a module uses" yc-module-imports)
     ("v" "Built module vs. target" yc-module-check-build)]
    ["Stack traces"
     ("O" "Decode region or buffer" yc-oops-decode-region)

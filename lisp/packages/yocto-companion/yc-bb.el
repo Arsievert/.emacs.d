@@ -145,7 +145,7 @@ bitbake looks next to the including file and then along BBPATH."
                        (split-string
                         (cdr (yc--call
                               project
-                              (format "find %s -path %s -not -path '*/.git/*' \
+                              (format "find -L %s -path %s -not -path '*/.git/*' \
 2>/dev/null"
                                       (yc--q (directory-file-name
                                               (file-name-directory
@@ -166,7 +166,7 @@ bitbake looks next to the including file and then along BBPATH."
   "Search the metadata of PROJECT's layers for extended REGEXP, as hits."
   (yc-nav--grep
    project
-   (format "grep -rnE --exclude-dir=.git %s -- %s %s 2>/dev/null"
+   (format "grep -RnE --exclude-dir=.git %s -- %s %s 2>/dev/null"
            (mapconcat (lambda (g) (yc--q (concat "--include=" g)))
                       yc-layers--globs " ")
            (yc--q regexp)

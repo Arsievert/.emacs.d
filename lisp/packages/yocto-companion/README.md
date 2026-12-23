@@ -92,6 +92,7 @@ The same keys work directly under the prefix:
 | `c` `k` `f`    | Kernel config: built value, Kconfig entry, layer file that sets it. |
 | `t` `b`        | Decompile a `.dtb`; compatible string → driver.                 |
 | `s` `.` `n`    | Exporting module of a symbol, its definition, module info.      |
+| `x` `U`        | Symbol table of a module or vmlinux (`nm`); the symbols a module uses, with who exports each and whether the export is GPL-only. |
 | `d` `a`        | Disassemble a function; disassemble the C line at point.        |
 | `m` `o` `D` `O`| Oops mode, frame → source, frame → asm, decode a pasted trace.  |
 | `v`            | Check a built module against the target's `srcversion`.         |
@@ -105,6 +106,17 @@ In the buffers the package creates:
   fetches the data again.
 - **Disassembly:** `RET` on a `file:line` visits the source, `g` disassembles
   again, `n` moves to the next highlighted block, `q` closes.
+- **Symbol table:** `RET` disassembles a function or names the exporter of an
+  undefined symbol, `d` disassembles, `x` names the exporter, `S` sorts by the
+  column at point (on Size, the largest symbols), `f` limits the list to names
+  matching a regexp, `u` lists what the module uses, `g` reads the table
+  again. With a prefix argument `x` asks for the regexp first; for vmlinux it
+  always does.
+- **Symbols a module uses:** each undefined symbol of the module with its
+  export type and exporter from `Module.symvers`. A GPL-only symbol is shown
+  in red when the module's `MODULE_LICENSE` may not use it; a symbol
+  `Module.symvers` does not list reads `not exported`. `RET` visits the
+  definition, `d` disassembles it, `S` sorts by the column at point.
 - **Task logs:** compiler messages are links; `C-c C-s` opens the `run.do_*`
   script that produced the log.
 - **Decompiled device tree:** `RET` on a compatible string visits the driver.
@@ -218,6 +230,7 @@ their candidates, so the same actions work in the minibuffer.
 | `yc-image.el`         | The image index: file provenance, why a package is installed, systemd units. |
 | `yc-bb.el`            | `yc-bb-mode`: xref and eldoc in recipe files.             |
 | `yc-disasm.el`        | Disassembly and source ↔ asm.                             |
+| `yc-nm.el`            | Symbol tables (`nm`) and the symbols a module uses.       |
 | `yc-oops.el`          | Stack trace decoding and the oops minor mode.             |
 | `yc-clangd.el`        | `compile_commands.json` and `.clangd` for eglot.          |
 | `yc-menu.el`          | The transient menu and the guide.                         |

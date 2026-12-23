@@ -15,6 +15,7 @@
 (require 'ert)
 (require 'yocto-companion)
 (require 'yc-disasm)
+(require 'yc-nm)
 (require 'yc-oops)
 (require 'yc-nav)
 (require 'yc-menu)
@@ -174,6 +175,100 @@ alias of:N*T*Cbrcm,bcm2835-usb dwc2\nalias usb:v0525pA4A2d*dc*dsc*dp*ic*isc*ip*i
     ;; Data and CRC symbols are not functions.
     (should-not (member "dr_mode_fops" symbols))
     (should-not (member "__crc_dwc2_pci_ids" symbols))))
+
+(ert-deftest yc-test-nm-parse ()
+  (let ((symbols (yc-nm--parse "\
+                 U __stack_chk_fail
+0000000000000000 r __crc_dwc2_pci_ids
+0000000000000000 0000000000000028 T cleanup_module
+0000000000009b7c 00000000000007c0 t dwc2_hsotg_irq
+00000000000020e8 0000000000000120 r dr_mode_fops
+nm: warning: ignored
+")))
+    (should (equal (mapcar #'car symbols)
+                   '("__stack_chk_fail" "__crc_dwc2_pci_ids" "cleanup_module"
+                     "dwc2_hsotg_irq" "dr_mode_fops")))
+    (should (equal (assoc "__stack_chk_fail" symbols)
+                   '("__stack_chk_fail" "U" nil nil)))
+    (should (equal (assoc "__crc_dwc2_pci_ids" symbols)
+                   '("__crc_dwc2_pci_ids" "r" 0 nil)))
+    (should (equal (assoc "dwc2_hsotg_irq" symbols)
+                   '("dwc2_hsotg_irq" "t" #x9b7c #x7c0)))
+    (should (yc-nm--function-p (assoc "cleanup_module" symbols)))
+    (should-not (yc-nm--function-p (assoc "dr_mode_fops" symbols)))))
+
+(ert-deftest yc-test-nm-script ()
+  (yc-test--with-project
+    (let ((yc-projects '(("t" :root "/tmp/yc-test-root/"
+                          :vars (("NM" . "/opt/sdk/nm")))))
+          (module '(:name "m" :path "/b/m.ko")))
+      (should (string-match-p "nm -n -S /b/m\\.ko 2>&1\\'"
+                              (yc-nm--script "t" module nil)))
+      (should (string-search "YC_RE=\\^dwc2_ awk"
+                             (yc-nm--script "t" module "^dwc2_"))))))
+
+(ert-deftest yc-test-nm-render ()
+  (yc-test--with-project
+    (let ((buffer (yc-nm--render
+                   "t" '(:name "m" :path "/b/m.ko") nil
+                   "                 U printk\n\
+0000000000000010 0000000000000040 t small\n\
+0000000000000050 0000000000000200 T big\n")))
+      (unwind-protect
+          (with-current-buffer buffer
+            (should (derived-mode-p 'yc-nm-mode))
+            (should (= (length tabulated-list-entries) 3))
+            (goto-char (point-min))
+            (should (equal (car (tabulated-list-get-id)) "printk"))
+            (tabulated-list-sort 1)
+            (tabulated-list-sort 1)
+            (goto-char (point-min))
+            (should (equal (car (tabulated-list-get-id)) "big")))
+        (kill-buffer buffer)))
+    (should-error (yc-nm--render "t" '(:name "m" :path "/b/m.ko") nil
+                                 "nm: '/b/m.ko': No such file\n")
+                  :type 'user-error)))
+
+(ert-deftest yc-test-imports-resolve ()
+  (let ((table (make-hash-table :test #'equal))
+        (symbols (yc-nm--parse "\
+                 U usb_add_hcd
+                 U system_state
+                 U __aeabi_unknown
+0000000000000010 0000000000000040 t local_fn
+")))
+    (dolist (e (yc--parse-symvers (yc-test--fixture "symvers.txt")))
+      (puthash (car e) e table))
+    (let ((imports (yc-imports--resolve symbols table)))
+      (should (equal imports
+                     '(("usb_add_hcd" "EXPORT_SYMBOL_GPL" "vmlinux")
+                       ("system_state" "EXPORT_SYMBOL" "vmlinux")
+                       ("__aeabi_unknown" nil nil))))
+      (should (yc-imports--gpl-only-p "EXPORT_SYMBOL_GPL"))
+      (should-not (yc-imports--gpl-only-p "EXPORT_SYMBOL"))
+      (should (equal (yc-imports--summary "m" "Proprietary" imports)
+                     "m (license Proprietary) uses 3 symbols: \
+1 EXPORT_SYMBOL, 1 EXPORT_SYMBOL_GPL, 1 not exported")))))
+
+(ert-deftest yc-test-imports-render ()
+  (yc-test--with-project
+    (let ((table (make-hash-table :test #'equal)))
+      (dolist (e (yc--parse-symvers (yc-test--fixture "symvers.txt")))
+        (puthash (car e) e table))
+      (puthash '("/tmp/yc-test-root/" . symvers-table) table yc--memory))
+    (let ((gpl-face
+           (lambda (license)
+             (let ((buffer (yc-imports--render
+                            "t" '(:name "m" :path "/b/m.ko") license
+                            "                 U usb_add_hcd\n"))) 
+               (unwind-protect
+                   (with-current-buffer buffer
+                     (should (derived-mode-p 'yc-imports-mode))
+                     (get-text-property
+                      0 'face (aref (cadr (car tabulated-list-entries)) 1)))
+                 (kill-buffer buffer))))))
+      (should (eq (funcall gpl-face "Proprietary") 'error))
+      (should-not (funcall gpl-face "GPL v2")))))
 
 (ert-deftest yc-test-frame-regexp ()
   (should (equal (yc-oops-parse-frame "[ 1.0] pc : yk_hello_init+0x40/0x70 [yk_hello]")

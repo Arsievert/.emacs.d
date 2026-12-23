@@ -537,9 +537,9 @@ non-nil if a link to /dev/null hides it."
 Prints the files called NAME and the metadata lines that mention it."
   (format "N=%s
 echo '@@yc-section named'
-find %s -name \"$N\" -not -path '*/.git/*' 2>/dev/null
+find -L %s -name \"$N\" -not -path '*/.git/*' 2>/dev/null
 echo '@@yc-section mentions'
-grep -rnF --include='*.bb' --include='*.bbappend' --include='*.inc' \
+grep -RnF --include='*.bb' --include='*.bbappend' --include='*.inc' \
 --include='*.bbclass' -- \"$N\" %s 2>/dev/null
 echo '@@yc-section end'\n"
           (yc--q name)

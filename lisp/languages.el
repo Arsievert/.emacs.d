@@ -98,14 +98,12 @@
 
 ;; Yocto build trees over TRAMP: recipes as bitbake sees them, what is in
 ;; the image and why, kernel config, device tree, disassembly and oops
-;; decoding (local package: lisp/packages/yocto-companion/).
+;; decoding.
 ;; Everything lives under the C-c K prefix; C-c K K is a menu of it all.
 ;; In recipe files `yc-bb-mode' makes M-. follow classes, includes,
 ;; file:// entries, variables and tasks.
 (use-package yocto-companion
-  :ensure (yocto-companion
-           :type file
-           :main "~/.emacs.d/lisp/packages/yocto-companion/yocto-companion.el")
+  :ensure (yocto-companion :host github :repo "Arsievert/yocto-companion")
   :hook (bb-mode . yc-bb-mode)
   :bind-keymap ("C-c K" . yc-command-map)
   ;; Projects can be declared here, or added per machine with
